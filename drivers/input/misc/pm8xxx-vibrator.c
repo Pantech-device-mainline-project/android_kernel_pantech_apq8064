@@ -154,6 +154,12 @@ static void pm8xxx_work_handler(struct work_struct *work)
 		vib->active = true;
 		vib->level = VIB_MIN_LEVEL_mV(vib);
 		vib->level += mult_frac(VIB_MAX_LEVELS(vib), vib->speed, MAX_FF_SPEED);
+		/*
+		 * VIB_MAX_LEVELS counts the levels, one step more than the
+		 * range: full speed would come out a step above the maximum,
+		 * which overflows the drive field into no drive at all.
+		 */
+		vib->level = min(vib->level, VIB_MAX_LEVEL_mV(vib));
 	} else {
 		vib->active = false;
 		vib->level = VIB_MIN_LEVEL_mV(vib);
@@ -231,12 +237,15 @@ static int pm8xxx_vib_probe(struct platform_device *pdev)
 	vib->drv_addr = reg_base + regs->drv_offset;
 	vib->drv2_addr = reg_base + regs->drv2_offset;
 
-	/* operate in manual mode */
+	/*
+	 * Operate in manual mode, and off: the PMIC keeps the drive level over
+	 * a reset in the middle of a vibration.
+	 */
 	error = regmap_read(vib->regmap, vib->drv_addr, &val);
 	if (error < 0)
 		return error;
 
-	val &= regs->drv_en_manual_mask;
+	val &= regs->drv_en_manual_mask & ~regs->drv_mask;
 	error = regmap_write(vib->regmap, vib->drv_addr, val);
 	if (error < 0)
 		return error;
@@ -268,6 +277,15 @@ static int pm8xxx_vib_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static void pm8xxx_vib_shutdown(struct platform_device *pdev)
+{
+	struct pm8xxx_vib *vib = platform_get_drvdata(pdev);
+
+	/* The PMIC would go on with the vibration until the next boot */
+	disable_work_sync(&vib->work);
+	pm8xxx_vib_set(vib, false);
+}
+
 static int pm8xxx_vib_suspend(struct device *dev)
 {
 	struct pm8xxx_vib *vib = dev_get_drvdata(dev);
@@ -291,6 +309,7 @@ MODULE_DEVICE_TABLE(of, pm8xxx_vib_id_table);
 
 static struct platform_driver pm8xxx_vib_driver = {
 	.probe		= pm8xxx_vib_probe,
+	.shutdown	= pm8xxx_vib_shutdown,
 	.driver		= {
 		.name	= "pm8xxx-vib",
 		.pm	= pm_sleep_ptr(&pm8xxx_vib_pm_ops),
