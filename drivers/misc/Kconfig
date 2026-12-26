@@ -253,6 +253,17 @@ config HP_ILO
 	  To compile this driver as a module, choose M here: the
 	  module will be called hpilo.
 
+config T3A00
+	tristate "INC T3A00 T-DMB receiver"
+	depends on SPI
+	select CRC_ITU_T
+	help
+	  The T-DMB receiver INC T3A00 on SPI, as /dev/tdmb with the interface
+	  of the FC8080, as found in the Pantech VEGA Secret Note.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called t3a00.
+
 config QCOM_DSPS_TIME
 	tristate "Time of the sensor processor of the Qualcomm MSM8960 family"
 	depends on ARCH_QCOM || COMPILE_TEST
