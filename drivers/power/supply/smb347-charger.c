@@ -150,6 +150,11 @@
 #define SMB347_TEMP_PERIOD_SEC			30
 /* A limit of the temperature holds until 3 °C on its safe side */
 #define SMB347_TEMP_HYSTERESIS			3000
+/*
+ * A reading may be far off while the current changes, most of all when a
+ * charger comes: act on what this many of them say, a second apart.
+ */
+#define SMB347_TEMP_CONFIRM			3
 
 enum smb347_temp_state {
 	SMB347_TEMP_NORMAL,
@@ -179,6 +184,8 @@ enum smb347_temp_state {
  * @batt_temp: temperature of the battery (in milli degree C), for boards
  *	       without its thermistor on the charger
  * @temp_state: what the temperature of the battery lets the charger do
+ * @temp_next: what the last readings ask for instead of @temp_state
+ * @temp_count: how many of them in a row did
  * @temp_alarm: timer of @temp_work, runs in suspend too
  * @temp_work: follows the temperature of the battery
  * @max_charge_current: maximum current (in uA) the battery can be charged
@@ -249,6 +256,8 @@ struct smb347_charger {
 	struct mutex		lock;
 	struct iio_channel	*batt_temp;
 	enum smb347_temp_state	temp_state;
+	enum smb347_temp_state	temp_next;
+	unsigned int		temp_count;
 	struct alarm		temp_alarm;
 	struct work_struct	temp_work;
 
@@ -717,6 +726,7 @@ static void smb347_temp_work(struct work_struct *work)
 {
 	struct smb347_charger *smb = container_of(work, struct smb347_charger,
 						  temp_work);
+	unsigned int period = SMB347_TEMP_PERIOD_SEC;
 	enum smb347_temp_state state;
 	int temp, ret;
 
@@ -735,7 +745,14 @@ static void smb347_temp_work(struct work_struct *work)
 	}
 
 	state = smb347_get_temp_state(smb, temp);
-	if (state != smb->temp_state) {
+	if (state == smb->temp_state || state != smb->temp_next)
+		smb->temp_count = 0;
+	smb->temp_next = state;
+
+	if (state != smb->temp_state &&
+	    ++smb->temp_count < SMB347_TEMP_CONFIRM) {
+		period = 1;
+	} else if (state != smb->temp_state) {
 		ret = smb347_set_temp_state(smb, state);
 		if (ret < 0) {
 			dev_err(smb->dev, "failed to follow the battery temperature: %d\n",
@@ -749,7 +766,7 @@ static void smb347_temp_work(struct work_struct *work)
 	}
 out:
 	alarm_start_timer(&smb->temp_alarm,
-			  ktime_set(SMB347_TEMP_PERIOD_SEC, 0), true);
+			  ktime_set(period, 0), true);
 }
 
 static void smb347_temp_alarm(struct alarm *alarm, ktime_t now)
