@@ -868,9 +868,15 @@ static int a3xx_pm_suspend(struct msm_gpu *gpu)
 	if (!a3xx_idle(gpu))
 		return -EBUSY;
 
-	ret = a3xx_vbif_halt(gpu);
-	if (ret)
-		return ret;
+	/*
+	 * The VBIF of the A320 has no halt registers: they read 0 whatever is
+	 * written and the GPU would never suspend.
+	 */
+	if (!adreno_is_a320(adreno_gpu)) {
+		ret = a3xx_vbif_halt(gpu);
+		if (ret)
+			return ret;
+	}
 
 	return msm_gpu_pm_suspend(gpu);
 }
