@@ -135,7 +135,7 @@
 			no-map;
 		};
 
-		firmware@8da00000 {
+		lpass_mem: lpass@8da00000 {
 			reg = <0x8da00000 0x1200000>;
 			no-map;
 		};
@@ -618,6 +618,13 @@
 			bias-pull-down;
 		};
 
+		/* Hexagon of the audio */
+		pm8921_l26: l26 {
+			regulator-min-microvolt = <375000>;
+			regulator-max-microvolt = <1050000>;
+			bias-pull-down;
+		};
+
 		pm8921_l27: l27 {
 			regulator-min-microvolt = <1100000>;
 			regulator-max-microvolt = <1100000>;
@@ -663,6 +670,14 @@
 			bias-pull-down;
 		};
 	};
+};
+
+&lpass {
+	firmware-name = "image/q6.mdt";
+	memory-region = <&lpass_mem>;
+	vdd-supply = <&pm8921_l26>;
+
+	status = "okay";
 };
 
 /* Wi-Fi, Bluetooth and FM */
