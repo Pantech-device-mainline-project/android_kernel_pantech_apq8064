@@ -118,6 +118,9 @@
 #define ADC_ARB_USRP_DATA0			0x19D
 #define ADC_ARB_USRP_DATA1			0x19C
 
+/* The lowest code is -0x4000 */
+#define XOADC_CODE_OFFSET			0x4000
+
 /*
  * Physical channels which MUST exist on all PM variants in order to provide
  * proper reference points for calibration.
@@ -547,7 +550,12 @@ static int pm8xxx_read_channel_rsv(struct pm8xxx_xoadc *adc,
 	if (ret)
 		goto unlock;
 	msb = val;
-	*adc_code = (msb << 8) | lsb;
+	/*
+	 * The code is negative below about 0.8 V: the vendor tree takes what
+	 * is above 1.5 times the 15 bit range as such. Shift the codes so that
+	 * they do not wrap, only the differences between them are used.
+	 */
+	*adc_code = ((msb << 8) | lsb) + XOADC_CODE_OFFSET;
 
 	/* Turn off the ADC by setting the arbiter to 0 twice */
 	ret = regmap_write(adc->map, ADC_ARB_USRP_CNTRL, 0);
