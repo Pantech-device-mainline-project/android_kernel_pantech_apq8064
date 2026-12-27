@@ -604,6 +604,13 @@ static int a3xx_hw_init(struct msm_gpu *gpu)
 	if (!a3xx_me_init(gpu))
 		return -EINVAL;
 
+	/*
+	 * Downstream does not have the fixup for the A320: after it the first
+	 * draws hang now and then.
+	 */
+	if (adreno_is_a320(adreno_gpu))
+		return 0;
+
 	return a3xx_pwron_fixup(gpu) ? 0 : -EINVAL;
 }
 
