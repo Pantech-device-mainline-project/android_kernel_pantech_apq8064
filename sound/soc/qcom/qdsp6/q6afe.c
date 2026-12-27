@@ -30,6 +30,12 @@
 #define AFE_PORT_CMD_SET_PARAM_V2	0x000100EF
 #define AFE_SVC_CMD_SET_PARAM		0x000100f3
 #define AFE_PORT_CMDRSP_GET_PARAM_V2	0x00010106
+/* The first version of the commands, up to the Hexagon v4 */
+#define AFE_V1_PORT_CMD_START		0x000100ca
+#define AFE_V1_PORT_CMD_STOP		0x000100cb
+#define AFE_V1_PORT_CMD_SLIM_SCH_CONFIG	0x000100e4
+#define AFE_V1_PORT_GAIN_UNITY		0x2000
+
 #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
 #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
 #define AFE_MODULE_TDM			0x0001028A
@@ -397,7 +403,24 @@ struct q6afe {
 	wait_queue_head_t wait;
 	struct list_head port_list;
 	spinlock_t port_list_lock;
+	bool v1;
 };
+
+struct afe_v1_port_cmd_slim_sch_cfg {
+	u16 port_id;
+	u16 slimbus_dev_id;
+	u16 bit_width;
+	u16 data_format;
+	u16 num_channels;
+	u16 reserved;
+	u8 ch_mapping[8];
+} __packed;
+
+struct afe_v1_port_cmd_start {
+	u16 port_id;
+	u16 gain;
+	u32 sample_rate;
+} __packed;
 
 struct afe_port_cmd_device_start {
 	u16 port_id;
@@ -1028,6 +1051,9 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		case AFE_PORT_CMD_DEVICE_STOP:
 		case AFE_PORT_CMD_DEVICE_START:
 		case AFE_SVC_CMD_SET_PARAM:
+		case AFE_V1_PORT_CMD_SLIM_SCH_CONFIG:
+		case AFE_V1_PORT_CMD_START:
+		case AFE_V1_PORT_CMD_STOP:
 			port = q6afe_find_port(afe, hdr->token);
 			if (port) {
 				port->result = *res;
@@ -1329,6 +1355,7 @@ int q6afe_port_stop(struct q6afe_port *port)
 	int port_id = port->id;
 	int ret = 0;
 	int index, pkt_size;
+	u32 opcode = afe->v1 ? AFE_V1_PORT_CMD_STOP : AFE_PORT_CMD_DEVICE_STOP;
 
 	index = port->token;
 	if (index < 0 || index >= AFE_PORT_MAX) {
@@ -1351,11 +1378,11 @@ int q6afe_port_stop(struct q6afe_port *port)
 	pkt->hdr.src_port = 0;
 	pkt->hdr.dest_port = 0;
 	pkt->hdr.token = index;
-	pkt->hdr.opcode = AFE_PORT_CMD_DEVICE_STOP;
+	pkt->hdr.opcode = opcode;
 	stop->port_id = port_id;
 	stop->reserved = 0;
 
-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP);
+	ret = afe_apr_send_pkt(afe, pkt, port, opcode);
 	if (ret)
 		dev_err(afe->dev, "AFE close failed %d\n", ret);
 
@@ -1703,6 +1730,59 @@ void q6afe_cdc_dma_port_prepare(struct q6afe_port *port,
 		dma_cfg->active_channels_mask = (1 << cfg->num_channels) - 1;
 }
 EXPORT_SYMBOL_GPL(q6afe_cdc_dma_port_prepare);
+
+static int q6afe_v1_send(struct q6afe_port *port, u32 opcode, const void *data,
+			 size_t size)
+{
+	int pkt_size = APR_HDR_SIZE + size;
+	struct apr_pkt *pkt;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	pkt->hdr.hdr_field = APR_SEQ_CMD_HDR_FIELD;
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.token = port->token;
+	pkt->hdr.opcode = opcode;
+	memcpy(p + APR_HDR_SIZE, data, size);
+
+	return afe_apr_send_pkt(port->afe, pkt, port, opcode);
+}
+
+static int q6afe_v1_port_start(struct q6afe_port *port)
+{
+	const struct afe_param_id_slimbus_cfg *slim = &port->port_cfg.slim_cfg;
+	struct afe_v1_port_cmd_slim_sch_cfg cfg = {
+		.port_id = port->id,
+		.slimbus_dev_id = slim->slimbus_dev_id,
+		.bit_width = slim->bit_width,
+		.data_format = slim->data_format,
+		.num_channels = slim->num_channels,
+	};
+	struct afe_v1_port_cmd_start start = {
+		.port_id = port->id,
+		.gain = AFE_V1_PORT_GAIN_UNITY,
+		.sample_rate = slim->sample_rate,
+	};
+	int ret;
+
+	if (port->cfg_type != AFE_PARAM_ID_SLIMBUS_CONFIG)
+		return -EOPNOTSUPP;
+
+	memcpy(cfg.ch_mapping, slim->shared_ch_mapping, sizeof(cfg.ch_mapping));
+
+	ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_SLIM_SCH_CONFIG, &cfg, sizeof(cfg));
+	if (!ret)
+		ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_START, &start, sizeof(start));
+	if (ret)
+		dev_err(port->afe->dev, "AFE enable for port 0x%x failed %d\n",
+			port->id, ret);
+
+	return ret;
+}
+
 /**
  * q6afe_port_start() - Start a afe port
  *
@@ -1718,6 +1798,9 @@ int q6afe_port_start(struct q6afe_port *port)
 	int ret, param_id = port->cfg_type;
 	struct apr_pkt *pkt;
 	int pkt_size;
+
+	if (afe->v1)
+		return q6afe_v1_port_start(port);
 
 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
@@ -1980,6 +2063,7 @@ static int q6afe_probe(struct apr_device *adev)
 	mutex_init(&afe->lock);
 	init_waitqueue_head(&afe->wait);
 	afe->dev = dev;
+	afe->v1 = of_device_is_compatible(dev->of_node, "qcom,apq8064-q6afe");
 	INIT_LIST_HEAD(&afe->port_list);
 	spin_lock_init(&afe->port_list_lock);
 
@@ -1991,6 +2075,7 @@ static int q6afe_probe(struct apr_device *adev)
 #ifdef CONFIG_OF
 static const struct of_device_id q6afe_device_id[]  = {
 	{ .compatible = "qcom,q6afe" },
+	{ .compatible = "qcom,apq8064-q6afe" },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6afe_device_id);
