@@ -601,10 +601,21 @@ static int insert_iommu_master(struct device *dev,
 				struct msm_iommu_dev **iommu,
 				const struct of_phandle_args *spec)
 {
-	struct msm_iommu_ctx_dev *master = dev_iommu_priv_get(dev);
+	struct msm_iommu_ctx_dev *master = NULL, *iter;
 	int sid;
 
-	if (list_empty(&(*iommu)->ctx_list)) {
+	/*
+	 * The private data does not outlive a probe that was deferred because
+	 * another IOMMU of the device was missing, but the list does.
+	 */
+	list_for_each_entry(iter, &(*iommu)->ctx_list, list) {
+		if (iter->of_node == dev->of_node) {
+			master = iter;
+			break;
+		}
+	}
+
+	if (!master) {
 		master = kzalloc_obj(*master, GFP_ATOMIC);
 		if (!master) {
 			dev_err(dev, "Failed to allocate iommu_master\n");
@@ -612,13 +623,13 @@ static int insert_iommu_master(struct device *dev,
 		}
 		master->of_node = dev->of_node;
 		list_add(&master->list, &(*iommu)->ctx_list);
-		dev_iommu_priv_set(dev, master);
 	}
+	dev_iommu_priv_set(dev, master);
 
 	for (sid = 0; sid < master->num_mids; sid++)
 		if (master->mids[sid] == spec->args[0]) {
-			dev_warn(dev, "Stream ID 0x%x repeated; ignoring\n",
-				 sid);
+			dev_dbg(dev, "Stream ID 0x%x repeated; ignoring\n",
+				spec->args[0]);
 			return 0;
 		}
 
