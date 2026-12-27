@@ -96,8 +96,8 @@
 			pinctrl-names = "default";
 			monitored-battery = <&battery>;
 			summit,enable-usb-charging;
-			summit,enable-charge-control = <SMB3XX_CHG_ENABLE_SW>;
 			summit,use-apsd;
+			summit,enable-charge-control = <SMB3XX_CHG_ENABLE_SW>;
 			summit,fast-voltage-threshold-microvolt = <2600000>;
 			summit,usb-current-limit-microamp = <2000000>;
 			/* at a battery temperature outside of its alert range */
@@ -169,6 +169,14 @@
 		input-enable;
 		bias-pull-up;
 		qcom,pull-up-strength = <PMIC_GPIO_PULL_UP_30>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
+	sdcard_detect_default: sdcard-detect-default-state {
+		pins = "gpio24";
+		function = "normal";
+		input-enable;
+		bias-disable;
 		power-source = <PM8921_GPIO_S4>;
 	};
 };
@@ -592,6 +600,17 @@
 		vddpa-supply = <&pm8921_l10>;
 		vdddig-supply = <&pm8921_lvs2>;
 	};
+};
+
+/* microSD */
+&sdcc3 {
+	cd-gpios = <&pm8921_gpio 24 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&sdcc3_default_state>, <&sdcard_detect_default>;
+	pinctrl-names = "default";
+	vmmc-supply = <&pm8921_l6>;
+	vqmmc-supply = <&pm8921_l7>;
+
+	status = "okay";
 };
 
 /* eMMC */
