@@ -76,11 +76,6 @@
 	};
 };
 
-/* Not tried yet */
-&gpu {
-	status = "disabled";
-};
-
 &pm8821 {
 	interrupts-extended = <&tlmm_pinmux 76 IRQ_TYPE_LEVEL_LOW>;
 };
@@ -143,6 +138,10 @@
 
 &cpu_alert3 {
 	temperature = <85000>;
+};
+
+&gpu {
+	#cooling-cells = <2>;
 };
 
 &kraitcc {
