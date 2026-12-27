@@ -888,6 +888,7 @@ config CHARGER_SMB347
 	depends on I2C
 	depends on REGULATOR
 	depends on IIO
+	depends on EXTCON || !EXTCON
 	select REGMAP_I2C
 	help
 	  Say Y to include support for Summit Microelectronics SMB345,

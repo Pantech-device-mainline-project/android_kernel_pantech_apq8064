@@ -11,6 +11,7 @@
 #include <linux/alarmtimer.h>
 #include <linux/delay.h>
 #include <linux/err.h>
+#include <linux/extcon-provider.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -136,6 +137,11 @@
 #define STAT_C_CHG_SHIFT			1
 #define STAT_C_CHG_TERM				BIT(5)
 #define STAT_C_CHARGER_ERROR			BIT(6)
+#define STAT_D					0x3e
+#define STAT_D_APSD_MASK			0x07
+#define STAT_D_APSD_CDP				1
+#define STAT_D_APSD_SDP				4
+#define STAT_D_APSD_DONE			BIT(3)
 #define STAT_E					0x3f
 
 #define SMB347_MAX_REGISTER			0x3f
@@ -164,6 +170,11 @@ enum smb347_temp_state {
  * @irq_unsupported: is interrupt unsupported by SMB hardware
  * @hw_ready: the device is set up, a supply may change the USB mode
  * @usb_vbus_enabled: is USB VBUS powered by SMB charger
+ * @use_apsd: the charger tells the kind of USB port and not another supply
+ * @apsd_work: takes the USB mode from what the charger found
+ * @edev: tells the USB controller of a computer. It has to stay off the data
+ *	  lines until the charger is done with them: with its pull-up on, a
+ *	  wall charger looks like a computer.
  * @lock: protects the write access to the configuration registers
  * @batt_temp: temperature of the battery (in milli degree C), for boards
  *	       without its thermistor on the charger
@@ -231,6 +242,9 @@ struct smb347_charger {
 	bool			irq_unsupported;
 	bool			hw_ready;
 	bool			usb_vbus_enabled;
+	bool			use_apsd;
+	struct delayed_work	apsd_work;
+	struct extcon_dev	*edev;
 
 	struct mutex		lock;
 	struct iio_channel	*batt_temp;
@@ -586,6 +600,65 @@ static void smb347_external_power_changed(struct power_supply *psy)
 		power_supply_changed(psy);
 		smb347_temp_start(smb);
 	}
+}
+
+/* The detection ends well within this, it starts when the cable comes */
+#define SMB347_APSD_RETRY_MS			100
+#define SMB347_APSD_TIMEOUT_MS			1500
+
+static const unsigned int smb347_extcon_cable[] = {
+	EXTCON_USB,
+	EXTCON_NONE,
+};
+
+/* Until the kind of port is known, and on a computer, draw at most 500 mA */
+static void smb347_apsd_start(struct smb347_charger *smb)
+{
+	if (smb->hw_ready && smb->use_apsd)
+		mod_delayed_work(system_freezable_wq, &smb->apsd_work, 0);
+}
+
+static void smb347_apsd_work(struct work_struct *work)
+{
+	struct smb347_charger *smb = container_of(work, struct smb347_charger,
+						  apsd_work.work);
+	unsigned int cmd_b = CMD_B_USB5;
+	unsigned int stat = 0;
+	unsigned int kind, ms;
+	bool data;
+	int ret;
+
+	for (ms = 0; ms < SMB347_APSD_TIMEOUT_MS && smb->usb_online;
+	     ms += SMB347_APSD_RETRY_MS) {
+		ret = regmap_read(smb->regmap, STAT_D, &stat);
+		if (ret < 0)
+			return;
+		if (stat & STAT_D_APSD_DONE)
+			break;
+		msleep(SMB347_APSD_RETRY_MS);
+	}
+
+	/* Not found out in time: take it as a computer, as SDP */
+	kind = stat & STAT_D_APSD_DONE ? stat & STAT_D_APSD_MASK :
+					 STAT_D_APSD_SDP;
+
+	/* A charging port or a charger */
+	if (smb->usb_online && kind && kind < STAT_D_APSD_SDP)
+		cmd_b = CMD_B_HC_MODE;
+
+	scoped_guard(mutex, &smb->lock)
+		ret = regmap_update_bits(smb->regmap, CMD_B,
+					 CMD_B_HC_MODE | CMD_B_USB5, cmd_b);
+	if (ret < 0)
+		dev_err(smb->dev, "failed to set the USB mode: %d\n", ret);
+	else if (smb->usb_online)
+		dev_info(smb->dev, "USB port of kind %u: %s\n", kind,
+			 cmd_b == CMD_B_HC_MODE ? "high current" : "500 mA");
+
+	/* The other charging ports have no data */
+	data = smb->usb_online &&
+	       (cmd_b != CMD_B_HC_MODE || kind == STAT_D_APSD_CDP);
+	extcon_set_state_sync(smb->edev, EXTCON_USB, data);
 }
 
 static enum smb347_temp_state smb347_get_temp_state(struct smb347_charger *smb,
@@ -1120,6 +1193,7 @@ static irqreturn_t smb347_interrupt(int irq, void *data)
 	if (irqstat_e & (IRQSTAT_E_USBIN_UV_IRQ | IRQSTAT_E_DCIN_UV_IRQ)) {
 		if (smb347_update_ps_status(smb) > 0) {
 			smb347_start_stop_charging(smb);
+			smb347_apsd_start(smb);
 			smb347_temp_start(smb);
 			if (smb->use_mains)
 				power_supply_changed(smb->mains);
@@ -1443,6 +1517,7 @@ static bool smb347_volatile_reg(struct device *dev, unsigned int reg)
 	case STAT_A:
 	case STAT_B:
 	case STAT_C:
+	case STAT_D:
 	case STAT_E:
 		return true;
 	}
@@ -1511,6 +1586,8 @@ static void smb347_dt_parse_dev_info(struct smb347_charger *smb)
 	smb->use_mains = device_property_read_bool(dev, "summit,enable-mains-charging");
 	smb->use_usb = device_property_read_bool(dev, "summit,enable-usb-charging");
 	smb->use_usb_otg = device_property_read_bool(dev, "summit,enable-otg-charging");
+
+	smb->use_apsd = device_property_read_bool(dev, "summit,use-apsd");
 
 	/* Select charging control */
 	device_property_read_u32(dev, "summit,enable-charge-control",
@@ -1795,6 +1872,7 @@ static int smb347_probe(struct i2c_client *client)
 	smb->dev = &client->dev;
 	smb->id = id->driver_data;
 	mutex_init(&smb->lock);
+	INIT_DELAYED_WORK(&smb->apsd_work, smb347_apsd_work);
 	i2c_set_clientdata(client, smb);
 
 	smb347_dt_parse_dev_info(smb);
@@ -1857,9 +1935,23 @@ static int smb347_probe(struct i2c_client *client)
 		return PTR_ERR(smb->usb_rdev);
 	}
 
+	if (smb->use_apsd) {
+		smb->edev = devm_extcon_dev_allocate(dev, smb347_extcon_cable);
+		if (IS_ERR(smb->edev))
+			ret = PTR_ERR(smb->edev);
+		else
+			ret = devm_extcon_dev_register(dev, smb->edev);
+		if (ret) {
+			dev_err(dev, "failed to register the extcon: %d\n", ret);
+			smb347_irq_disable(smb);
+			return ret;
+		}
+	}
+
 	smb->hw_ready = true;
 	if (smb->usb)
 		smb347_external_power_changed(smb->usb);
+	smb347_apsd_start(smb);
 	smb347_temp_start(smb);
 
 	return 0;
@@ -1869,6 +1961,7 @@ static void smb347_remove(struct i2c_client *client)
 {
 	struct smb347_charger *smb = i2c_get_clientdata(client);
 
+	disable_delayed_work_sync(&smb->apsd_work);
 	smb347_temp_exit(smb);
 	smb347_usb_vbus_regulator_disable(smb->usb_rdev);
 	smb347_irq_disable(smb);
