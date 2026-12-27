@@ -30,10 +30,11 @@ static unsigned int sec_mux_map[] = {
 };
 
 /*
- * The secondary mux of the Krait cores without an own aux clock (MSM8974):
- * selector 0 is QSB, selector 2 the aux clock, half of GPLL0.
+ * The secondary mux of the Krait cores without an own aux clock (MSM8974), and
+ * of the APQ8064: selector 0 is QSB, selector 2 the aux clock, which is half of
+ * GPLL0 on the first and PLL8 on the second.
  */
-static unsigned int sec_mux_map_shared_aux[] = {
+static unsigned int sec_mux_map_aux2[] = {
 	0,
 	2,
 };
@@ -199,6 +200,10 @@ krait_add_sec_mux(struct device *dev, int id, const char *s,
 		}
 		sec_mux_list[1].fw_name = parent_name;
 		sec_mux_list[1].name = parent_name;
+		if (of_machine_is_compatible("qcom,apq8064")) {
+			mux->parent_map = sec_mux_map_aux2;
+			mux->safe_sel = 1;
+		}
 	} else {
 		/*
 		 * With the name alone the parent would be looked up as the
@@ -206,7 +211,7 @@ krait_add_sec_mux(struct device *dev, int id, const char *s,
 		 */
 		sec_mux_list[1].fw_name = "acpu_aux";
 		sec_mux_list[1].name = "acpu_aux";
-		mux->parent_map = sec_mux_map_shared_aux;
+		mux->parent_map = sec_mux_map_aux2;
 		/* The aux clock: QSB does not run a core */
 		mux->safe_sel = 1;
 	}
@@ -386,6 +391,8 @@ static int krait_cc_probe(struct platform_device *pdev)
 	struct clk_hw *mux, *l2_pri_mux;
 	struct clk *clk, **clks;
 	bool unique_aux = !!device_get_match_data(dev);
+	/* QSB is too slow to be left as the safe clock, if it runs at all */
+	bool sec_to_aux = !unique_aux || of_machine_is_compatible("qcom,apq8064");
 
 	/* Rate is 1 because 0 causes problems for __clk_mux_determine_rate */
 	clk = clk_register_fixed_rate(dev, "qsb", NULL, 0, 1);
@@ -461,7 +468,7 @@ static int krait_cc_probe(struct platform_device *pdev)
 	clk_set_rate(clks[l2_mux], aux_rate);
 	clk_set_rate(clks[l2_mux], 2);
 	clk_set_rate(clks[l2_mux], cur_rate);
-	if (!unique_aux)
+	if (sec_to_aux)
 		krait_sec_mux_to_aux(l2_pri_mux);
 	pr_info("L2 @ %lu KHz\n", clk_get_rate(clks[l2_mux]) / 1000);
 	for_each_possible_cpu(cpu) {
@@ -475,7 +482,7 @@ static int krait_cc_probe(struct platform_device *pdev)
 		clk_set_rate(clk, aux_rate);
 		clk_set_rate(clk, 2);
 		clk_set_rate(clk, cur_rate);
-		if (!unique_aux)
+		if (sec_to_aux)
 			krait_sec_mux_to_aux(__clk_get_hw(clk));
 		pr_info("CPU%d @ %lu KHz\n", cpu, clk_get_rate(clk) / 1000);
 	}
