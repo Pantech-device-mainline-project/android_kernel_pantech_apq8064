@@ -56,14 +56,6 @@
 			<65000 485>;
 	};
 
-	/* The input good signal of the charger */
-	usb_extcon: extcon-usb {
-		compatible = "linux,extcon-usb-gpio";
-		vbus-gpios = <&tlmm_pinmux 77 GPIO_ACTIVE_LOW>;
-		pinctrl-0 = <&usb_vbus_default>;
-		pinctrl-names = "default";
-	};
-
 	/* The vendor kernel bit-bangs both buses */
 	i2c-fuel-gauge {
 		compatible = "i2c-gpio";
@@ -105,6 +97,7 @@
 			monitored-battery = <&battery>;
 			summit,enable-usb-charging;
 			summit,enable-charge-control = <SMB3XX_CHG_ENABLE_SW>;
+			summit,use-apsd;
 			summit,fast-voltage-threshold-microvolt = <2600000>;
 			summit,usb-current-limit-microamp = <2000000>;
 			/* at a battery temperature outside of its alert range */
@@ -616,13 +609,13 @@
 	clock-names = "core", "iface", "bus";
 
 	dr_mode = "peripheral";
-	extcon = <&usb_extcon>;
+	extcon = <&charger>;
 
 	status = "okay";
 };
 
 &usb_hs1_phy {
-	extcon = <&usb_extcon>;
+	extcon = <&charger>;
 	v3p3-supply = <&pm8921_l3>;
 	v1p8-supply = <&pm8921_l4>;
 	qcom,init-seq = /bits/ 8 <0x1 0x3f>, <0x2 0x33>, <0x3 0x33>;
@@ -653,13 +646,6 @@
 
 	charger_irq_default: charger-irq-default-state {
 		pins = "gpio7";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-pull-up;
-	};
-
-	usb_vbus_default: usb-vbus-default-state {
-		pins = "gpio77";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
