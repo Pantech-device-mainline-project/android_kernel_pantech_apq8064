@@ -466,7 +466,7 @@ static const struct pinfunction apq8064_functions[] = {
 	MSM_PIN_FUNCTION(gp_clk_1b),
 	MSM_PIN_FUNCTION(gp_clk_2a),
 	MSM_PIN_FUNCTION(gp_clk_2b),
-	MSM_PIN_FUNCTION(gpio),
+	MSM_GPIO_PIN_FUNCTION(gpio),
 	MSM_PIN_FUNCTION(gsbi1),
 	MSM_PIN_FUNCTION(gsbi2),
 	MSM_PIN_FUNCTION(gsbi3),
