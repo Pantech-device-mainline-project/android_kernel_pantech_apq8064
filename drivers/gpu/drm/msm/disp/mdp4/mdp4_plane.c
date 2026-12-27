@@ -106,6 +106,38 @@ static void mdp4_plane_cleanup_fb(struct drm_plane *plane,
 static int mdp4_plane_atomic_check(struct drm_plane *plane,
 		struct drm_atomic_commit *state)
 {
+	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state,
+									   plane);
+	enum mdp4_pipe pipe = to_mdp4_plane(plane)->pipe;
+	struct drm_crtc_state *crtc_state;
+	int ret;
+
+	if (!new_state->crtc)
+		return 0;
+
+	crtc_state = drm_atomic_get_new_crtc_state(state, new_state->crtc);
+	if (WARN_ON(!crtc_state))
+		return -EINVAL;
+
+	/* Clip it, the pipes cannot go over the edges of the screen */
+	ret = drm_atomic_helper_check_plane_state(new_state, crtc_state,
+						  DRM_PLANE_NO_SCALING / DOWN_SCALE_MAX,
+						  DRM_PLANE_NO_SCALING * UP_SCALE_MAX,
+						  true, true);
+	if (ret || !new_state->visible)
+		return ret;
+
+	if (drm_rect_width(&new_state->src) < DRM_PLANE_NO_SCALING ||
+	    drm_rect_height(&new_state->src) < DRM_PLANE_NO_SCALING)
+		return -EINVAL;
+
+	/* The filter of the video pipes loses the alpha of RGB formats */
+	if (pipe_supports_yuv(mdp4_pipe_caps(pipe)) &&
+	    !MSM_FORMAT_IS_YUV(msm_framebuffer_format(new_state->fb)) &&
+	    (drm_rect_width(&new_state->src) >> 16 != drm_rect_width(&new_state->dst) ||
+	     drm_rect_height(&new_state->src) >> 16 != drm_rect_height(&new_state->dst)))
+		return -ERANGE;
+
 	return 0;
 }
 
@@ -114,14 +146,20 @@ static void mdp4_plane_atomic_update(struct drm_plane *plane,
 {
 	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state,
 									   plane);
+	const struct drm_rect *src = &new_state->src;
+	const struct drm_rect *dst = &new_state->dst;
 	int ret;
+
+	/* The mixer leaves it out */
+	if (new_state->crtc && !new_state->visible)
+		return;
 
 	ret = mdp4_plane_mode_set(plane,
 			new_state->crtc, new_state->fb,
-			new_state->crtc_x, new_state->crtc_y,
-			new_state->crtc_w, new_state->crtc_h,
-			new_state->src_x,  new_state->src_y,
-			new_state->src_w, new_state->src_h);
+			dst->x1, dst->y1,
+			drm_rect_width(dst), drm_rect_height(dst),
+			src->x1, src->y1,
+			drm_rect_width(src), drm_rect_height(src));
 	/* atomic_check should have ensured that this doesn't fail */
 	WARN_ON(ret < 0);
 }
@@ -254,9 +292,14 @@ static int mdp4_plane_mode_set(struct drm_plane *plane,
 				sel_unit = SCALE_MN_PHASE;
 
 			op_mode |= MDP4_PIPE_OP_MODE_SCALEX_UNIT_SEL(sel_unit);
-			phasex_step = mult_frac(MDP4_VG_PHASE_STEP_DEFAULT,
-					src_w, crtc_w);
+		} else {
+			op_mode |= MDP4_PIPE_OP_MODE_SCALE_RGB_BILINEAR |
+				MDP4_PIPE_OP_MODE_SCALE_ALPHA_BILINEAR |
+				MDP4_PIPE_OP_MODE_SCALE_RGB_ENHANCED;
 		}
+
+		phasex_step = mult_frac(MDP4_VG_PHASE_STEP_DEFAULT,
+				src_w, crtc_w);
 	}
 
 	if (src_h != crtc_h) {
@@ -271,9 +314,14 @@ static int mdp4_plane_mode_set(struct drm_plane *plane,
 				sel_unit = SCALE_MN_PHASE;
 
 			op_mode |= MDP4_PIPE_OP_MODE_SCALEY_UNIT_SEL(sel_unit);
-			phasey_step = mult_frac(MDP4_VG_PHASE_STEP_DEFAULT,
-					src_h, crtc_h);
+		} else {
+			op_mode |= MDP4_PIPE_OP_MODE_SCALE_RGB_BILINEAR |
+				MDP4_PIPE_OP_MODE_SCALE_ALPHA_BILINEAR |
+				MDP4_PIPE_OP_MODE_SCALE_RGB_ENHANCED;
 		}
+
+		phasey_step = mult_frac(MDP4_VG_PHASE_STEP_DEFAULT,
+				src_h, crtc_h);
 	}
 
 	mdp4_write(mdp4_kms, REG_MDP4_PIPE_SRC_SIZE(pipe),

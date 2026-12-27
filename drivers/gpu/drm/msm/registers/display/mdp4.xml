@@ -355,6 +355,10 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 			<bitfield name="SCALEY_EN" pos="1" type="boolean"/>
 			<bitfield name="SCALEX_UNIT_SEL" low="2" high="3" type="mdp4_scale_unit"/>
 			<bitfield name="SCALEY_UNIT_SEL" low="4" high="5" type="mdp4_scale_unit"/>
+			<!-- these three on the RGB pipes: -->
+			<bitfield name="SCALE_ALPHA_BILINEAR" pos="2" type="boolean"/>
+			<bitfield name="SCALE_RGB_BILINEAR" pos="3" type="boolean"/>
+			<bitfield name="SCALE_RGB_ENHANCED" pos="4" type="boolean"/>
 			<bitfield name="SRC_YCBCR" pos="9" type="boolean"/>
 			<bitfield name="DST_YCBCR" pos="10" type="boolean"/>
 			<bitfield name="CSC_EN" pos="11" type="boolean"/>

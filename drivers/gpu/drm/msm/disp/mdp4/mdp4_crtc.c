@@ -160,10 +160,9 @@ static bool needs_border(struct drm_crtc *crtc)
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		const struct drm_plane_state *state = plane->state;
 
-		if (idxs[mdp4_plane_pipe(plane)] == 0 &&
-		    state->crtc_x <= 0 && state->crtc_y <= 0 &&
-		    state->crtc_x + (int)state->crtc_w >= mode->hdisplay &&
-		    state->crtc_y + (int)state->crtc_h >= mode->vdisplay)
+		if (idxs[mdp4_plane_pipe(plane)] == 0 && state->visible &&
+		    drm_rect_width(&state->dst) == mode->hdisplay &&
+		    drm_rect_height(&state->dst) == mode->vdisplay)
 			return false;
 	}
 
@@ -200,6 +199,10 @@ static void setup_mixer(struct mdp4_kms *mdp4_kms)
 		drm_atomic_crtc_for_each_plane(plane, crtc) {
 			enum mdp4_pipe pipe_id = mdp4_plane_pipe(plane);
 			int idx = idxs[pipe_id] + border;
+
+			if (!plane->state->visible)
+				continue;
+
 			mixer_cfg = mixercfg(mixer_cfg, mdp4_crtc->mixer,
 					pipe_id, stages[idx]);
 		}
@@ -225,7 +228,7 @@ static void blend_setup(struct drm_crtc *crtc)
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		enum mdp4_pipe pipe_id = mdp4_plane_pipe(plane);
 		int idx = idxs[pipe_id] + border;
-		if (idx > 0) {
+		if (idx > 0 && plane->state->visible) {
 			const struct msm_format *format =
 					msm_framebuffer_format(plane->state->fb);
 			alpha[idx-1] = format->alpha_enable;
