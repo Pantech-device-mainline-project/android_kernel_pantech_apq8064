@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * The panel of the Pantech VEGA Iron (EF52): 720p, in command mode on DSI0.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+
+&dsi0 {
+	vdda-supply = <&pm8921_l2>;
+	avdd-supply = <&pm8921_l11>;
+	vddio-supply = <&pm8921_lvs7>;
+
+	status = "okay";
+
+	panel@0 {
+		compatible = "pantech,ef52-panel";
+		reg = <0>;
+
+		avdd-supply = <&pm8921_l11>;
+		vddio-supply = <&pm8921_l21>;
+
+		reset-gpios = <&pm8921_gpio 42 GPIO_ACTIVE_LOW>;
+		/* The early boards use gpio14; the vendor kernel drives both */
+		vci-gpios = <&tlmm_pinmux 28 GPIO_ACTIVE_HIGH>,
+			    <&tlmm_pinmux 14 GPIO_ACTIVE_HIGH>;
+		backlight-ctl-gpios = <&pm8921_gpio 26 GPIO_ACTIVE_HIGH>;
+		backlight-enable-gpios = <&pm8921_gpio 14 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-0 = <&panel_pmic_default &panel_vci_default>;
+		pinctrl-names = "default";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+};
+
+&dsi0_in {
+	remote-endpoint = <&mdp_dsi1_out>;
+};
+
+&dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&dsi0_phy {
+	vddio-supply = <&pm8921_lvs7>;
+
+	status = "okay";
+};
+
+&mdp {
+	clocks = <&mmcc MDP_CLK>,
+		 <&mmcc MDP_AHB_CLK>,
+		 <&mmcc MDP_AXI_CLK>,
+		 <&mmcc MDP_LUT_CLK>,
+		 <&mmcc HDMI_TV_CLK>,
+		 <&mmcc MDP_TV_CLK>,
+		 <&mmcc LVDS_CLK>,
+		 <&pxo_board>,
+		 <&mmcc MDP_VSYNC_CLK>;
+	clock-names = "core_clk",
+		      "iface_clk",
+		      "bus_clk",
+		      "lut_clk",
+		      "hdmi_clk",
+		      "tv_clk",
+		      "lcdc_clk",
+		      "pxo",
+		      "vsync_clk";
+
+	pinctrl-0 = <&mdp_vsync_default>;
+	pinctrl-names = "default";
+};
+
+&mdp_dsi1_out {
+	remote-endpoint = <&dsi0_in>;
+};
+
+&pm8921_gpio {
+	panel_pmic_default: panel-default-state {
+		pins = "gpio14", "gpio26", "gpio42";
+		function = "normal";
+		drive-push-pull;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+};
+
+&tlmm_pinmux {
+	mdp_vsync_default: mdp-vsync-default-state {
+		pins = "gpio0";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	panel_vci_default: panel-vci-default-state {
+		pins = "gpio14", "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
