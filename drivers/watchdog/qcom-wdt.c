@@ -148,6 +148,18 @@ static int qcom_wdt_is_running(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 
+	/*
+	 * The enable register of the APCS timer block reads as zero. Its
+	 * status holds the counter, which stands still when it is off.
+	 */
+	if (wdt->layout == reg_offset_data_apcs_tmr) {
+		u32 sts = readl(wdt_addr(wdt, WDT_STS));
+
+		/* A few cycles of the sleep clock */
+		udelay(200);
+		return readl(wdt_addr(wdt, WDT_STS)) != sts;
+	}
+
 	return (readl(wdt_addr(wdt, WDT_EN)) & QCOM_WDT_ENABLE);
 }
 
