@@ -13,6 +13,7 @@
 #define PM8058_LED_TYPE_FLASH	0x02
 
 #define PM8058_LED_TYPE_COMMON_MASK	0xf8
+#define PM8058_LED_TYPE_COMMON_MODE_MASK	0x07
 #define PM8058_LED_TYPE_KEYPAD_MASK	0xf0
 #define PM8058_LED_TYPE_COMMON_SHIFT	3
 #define PM8058_LED_TYPE_KEYPAD_SHIFT	4
@@ -114,6 +115,14 @@ static int pm8058_led_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(dev, "no register offset specified\n");
 		return -EINVAL;
+	}
+
+	/* The bootloader may have left the LED on a PWM channel */
+	if (led->ledtype == PM8058_LED_TYPE_COMMON) {
+		ret = regmap_update_bits(map, led->reg,
+					 PM8058_LED_TYPE_COMMON_MODE_MASK, 0);
+		if (ret)
+			return ret;
 	}
 
 	led->cdev.brightness_set = pm8058_led_set;
