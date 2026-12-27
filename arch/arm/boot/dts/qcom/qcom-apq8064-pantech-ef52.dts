@@ -150,7 +150,8 @@
 			compatible = "ramoops";
 			reg = <0xbff80000 0x80000>;
 			record-size = <0x2000>;
-			console-size = <0x40000>;
+			console-size = <0x20000>;
+			pmsg-size = <0x20000>;
 		};
 	};
 
