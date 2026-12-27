@@ -281,6 +281,21 @@ config QCOM_SYSMON
 	  Say y here if your system runs firmware on any other subsystems, e.g.
 	  modem or DSP.
 
+config QCOM_Q6V4_PAS
+	tristate "Qualcomm Hexagon v4 audio subsystem Peripheral Image Loader"
+	depends on OF && ARCH_QCOM
+	depends on RPMSG_QCOM_SMD || RPMSG_QCOM_SMD=n
+	depends on RPMSG_QCOM_GLINK_SMEM || RPMSG_QCOM_GLINK_SMEM=n
+	depends on QCOM_SMEM
+	select QCOM_MDT_LOADER
+	select QCOM_RPROC_COMMON
+	select QCOM_PAS
+	help
+	  Say y here to support the Peripheral Image Loader for the Hexagon of
+	  the audio subsystem of the MSM8960 family, such as the APQ8064. The
+	  firmware is verified and booted with the help of the Peripheral
+	  Authentication System (PAS) in TrustZone.
+
 config QCOM_WCNSS_PIL
 	tristate "Qualcomm WCNSS Peripheral Image Loader"
 	depends on OF && ARCH_QCOM
