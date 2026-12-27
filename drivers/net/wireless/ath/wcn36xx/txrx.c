@@ -18,6 +18,7 @@
 
 #include <linux/random.h>
 #include "txrx.h"
+#include "firmware.h"
 
 static inline int get_rssi0(struct wcn36xx_rx_bd *bd)
 {
@@ -375,9 +376,12 @@ int wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb)
 
 	wcn36xx_dbg(WCN36XX_DBG_RX, "status.flags=%x\n", status.flag);
 
-	if (bd->scan_learn) {
+	if (bd->scan_learn &&
+	    wcn36xx_firmware_get_feat_caps(wcn->fw_feat_caps, SCAN_OFFLOAD)) {
 		/* If packet originate from hardware scanning, extract the
-		 * band/channel from bd descriptor.
+		 * band/channel from bd descriptor. Firmware without the scan
+		 * offload does not tell the band, there mac80211 has set the
+		 * channel of the scan.
 		 */
 		u8 hwch = (bd->reserved0 << 4) + bd->rx_ch;
 
