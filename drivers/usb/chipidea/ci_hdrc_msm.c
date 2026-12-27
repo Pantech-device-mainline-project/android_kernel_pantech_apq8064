@@ -38,6 +38,7 @@ struct ci_hdrc_msm {
 	struct clk *core_clk;
 	struct clk *iface_clk;
 	struct clk *fs_clk;
+	struct clk *bus_clk;
 	struct ci_hdrc_platform_data pdata;
 	struct reset_controller_dev rcdev;
 	bool secondary_phy;
@@ -208,6 +209,10 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
 
+	ci->bus_clk = clk = devm_clk_get_optional(&pdev->dev, "bus");
+	if (IS_ERR(clk))
+		return PTR_ERR(clk);
+
 	ci->base = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(ci->base))
 		return PTR_ERR(ci->base);
@@ -220,9 +225,14 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = clk_prepare_enable(ci->fs_clk);
+	/* The controller misses bus resets if the fabric behind it is too slow */
+	ret = clk_prepare_enable(ci->bus_clk);
 	if (ret)
 		return ret;
+
+	ret = clk_prepare_enable(ci->fs_clk);
+	if (ret)
+		goto err_fs;
 
 	reset_control_assert(reset);
 	usleep_range(10000, 12000);
@@ -232,7 +242,7 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 
 	ret = clk_prepare_enable(ci->core_clk);
 	if (ret)
-		return ret;
+		goto err_fs;
 
 	ret = clk_prepare_enable(ci->iface_clk);
 	if (ret)
@@ -271,6 +281,8 @@ err_mux:
 	clk_disable_unprepare(ci->iface_clk);
 err_iface:
 	clk_disable_unprepare(ci->core_clk);
+err_fs:
+	clk_disable_unprepare(ci->bus_clk);
 	return ret;
 }
 
@@ -282,6 +294,7 @@ static void ci_hdrc_msm_remove(struct platform_device *pdev)
 	ci_hdrc_remove_device(ci->ci);
 	clk_disable_unprepare(ci->iface_clk);
 	clk_disable_unprepare(ci->core_clk);
+	clk_disable_unprepare(ci->bus_clk);
 }
 
 static const struct of_device_id msm_ci_dt_match[] = {
