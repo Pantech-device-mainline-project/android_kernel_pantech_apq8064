@@ -18,7 +18,7 @@ properties:
 
   clocks:
     minItems: 6
-    maxItems: 8
+    maxItems: 9
 
   clock-names:
     minItems: 6
@@ -32,6 +32,8 @@ properties:
       - const: lcdc_clk
       - const: pxo
         description: XO used to drive the internal LVDS PLL
+      - const: vsync_clk
+        description: Counts the lines of command mode panels
 
   '#clock-cells':
     const: 0
