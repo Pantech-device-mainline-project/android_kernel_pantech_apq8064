@@ -144,6 +144,32 @@ static const int idxs[] = {
 
 };
 
+/*
+ * The mixer waits forever for the pixels that the base stage does not have.
+ * If no plane covers the screen there, put the border fill below them all: it
+ * is black, and takes the place of a pipe that has no plane.
+ */
+static bool needs_border(struct drm_crtc *crtc)
+{
+	const struct drm_display_mode *mode = &crtc->state->adjusted_mode;
+	struct drm_plane *plane;
+
+	if (get_kms(crtc)->rev < 2)
+		return false;
+
+	drm_atomic_crtc_for_each_plane(plane, crtc) {
+		const struct drm_plane_state *state = plane->state;
+
+		if (idxs[mdp4_plane_pipe(plane)] == 0 &&
+		    state->crtc_x <= 0 && state->crtc_y <= 0 &&
+		    state->crtc_x + (int)state->crtc_w >= mode->hdisplay &&
+		    state->crtc_y + (int)state->crtc_h >= mode->vdisplay)
+			return false;
+	}
+
+	return true;
+}
+
 /* setup mixer config, for which we need to consider all crtc's and
  * the planes attached to them
  *
@@ -157,14 +183,23 @@ static void setup_mixer(struct mdp4_kms *mdp4_kms)
 	static const enum mdp_mixer_stage_id stages[] = {
 			STAGE_BASE, STAGE0, STAGE1, STAGE2, STAGE3,
 	};
+	int border;
 
 	list_for_each_entry(crtc, &config->crtc_list, head) {
 		struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
 		struct drm_plane *plane;
 
+		if (!crtc->state->active)
+			continue;
+
+		border = needs_border(crtc);
+		if (border)
+			mixer_cfg = mixercfg(mixer_cfg, mdp4_crtc->mixer,
+					mdp4_crtc->mixer ? VG3 : RGB3, STAGE_BASE);
+
 		drm_atomic_crtc_for_each_plane(plane, crtc) {
 			enum mdp4_pipe pipe_id = mdp4_plane_pipe(plane);
-			int idx = idxs[pipe_id];
+			int idx = idxs[pipe_id] + border;
 			mixer_cfg = mixercfg(mixer_cfg, mdp4_crtc->mixer,
 					pipe_id, stages[idx]);
 		}
@@ -179,6 +214,7 @@ static void blend_setup(struct drm_crtc *crtc)
 	struct mdp4_kms *mdp4_kms = get_kms(crtc);
 	struct drm_plane *plane;
 	int i, ovlp = mdp4_crtc->ovlp;
+	int border = needs_border(crtc);
 	bool alpha[4]= { false, false, false, false };
 
 	mdp4_write(mdp4_kms, REG_MDP4_OVLP_TRANSP_LOW0(ovlp), 0);
@@ -188,7 +224,7 @@ static void blend_setup(struct drm_crtc *crtc)
 
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		enum mdp4_pipe pipe_id = mdp4_plane_pipe(plane);
-		int idx = idxs[pipe_id];
+		int idx = idxs[pipe_id] + border;
 		if (idx > 0) {
 			const struct msm_format *format =
 					msm_framebuffer_format(plane->state->fb);
