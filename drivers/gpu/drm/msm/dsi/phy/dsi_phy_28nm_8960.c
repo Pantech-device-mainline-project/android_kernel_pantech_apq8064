@@ -106,14 +106,17 @@ static int dsi_pll_28nm_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 	fb_divider = fb_divider / 2 - 1;
 	writel(fb_divider & 0xff, base + REG_DSI_28nm_8960_PHY_PLL_CTRL_1);
 
+	/* The boot loader can have left another rate in these */
 	val = readl(base + REG_DSI_28nm_8960_PHY_PLL_CTRL_2);
 
+	val &= ~0x07;
 	val |= (fb_divider >> 8) & 0x07;
 
 	writel(val, base + REG_DSI_28nm_8960_PHY_PLL_CTRL_2);
 
 	val = readl(base + REG_DSI_28nm_8960_PHY_PLL_CTRL_3);
 
+	val &= ~0x3f;
 	val |= (VCO_PREF_DIV_RATIO - 1) & 0x3f;
 
 	writel(val, base + REG_DSI_28nm_8960_PHY_PLL_CTRL_3);
@@ -320,6 +323,7 @@ static int clk_bytediv_set_rate(struct clk_hw *hw, unsigned long rate,
 	factor = get_vco_mul_factor(rate);
 
 	val = readl(bytediv->reg);
+	val &= ~0xff;
 	val |= (factor - 1) & 0xff;
 	writel(val, bytediv->reg);
 
