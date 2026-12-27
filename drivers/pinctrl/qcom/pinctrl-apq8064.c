@@ -305,6 +305,7 @@ enum apq8064_functions {
 	msm_mux_gsbi7_spi_cs3,
 	msm_mux_gsbi_cam_i2c,
 	msm_mux_hdmi,
+	msm_mux_mdp_vsync,
 	msm_mux_mi2s,
 	msm_mux_riva_bt,
 	msm_mux_riva_fm,
@@ -422,6 +423,9 @@ static const char * const gsbi_cam_i2c_groups[] = {
 static const char * const hdmi_groups[] = {
 	"gpio69", "gpio70", "gpio71", "gpio72"
 };
+static const char * const mdp_vsync_groups[] = {
+	"gpio0"
+};
 static const char * const mi2s_groups[] = {
 	"gpio27", "gpio28", "gpio29", "gpio30", "gpio31", "gpio32", "gpio33"
 };
@@ -486,6 +490,7 @@ static const struct pinfunction apq8064_functions[] = {
 	MSM_PIN_FUNCTION(gsbi7_spi_cs3),
 	MSM_PIN_FUNCTION(gsbi_cam_i2c),
 	MSM_PIN_FUNCTION(hdmi),
+	MSM_PIN_FUNCTION(mdp_vsync),
 	MSM_PIN_FUNCTION(mi2s),
 	MSM_PIN_FUNCTION(riva_bt),
 	MSM_PIN_FUNCTION(riva_fm),
@@ -501,7 +506,7 @@ static const struct pinfunction apq8064_functions[] = {
 };
 
 static const struct msm_pingroup apq8064_groups[] = {
-	PINGROUP(0, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA),
+	PINGROUP(0, mdp_vsync, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(1, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(2, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(3, NA, gp_clk_0a, NA, NA, NA, NA, NA, NA, NA, NA),
