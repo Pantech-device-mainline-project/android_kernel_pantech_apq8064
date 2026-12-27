@@ -2026,6 +2026,26 @@
 			};
 		};
 
+		lpass: remoteproc@28400000 {
+			compatible = "qcom,apq8064-lpass-pil";
+			reg = <0x28400000 0x20000>;
+
+			interrupts-extended = <&intc GIC_SPI 87 IRQ_TYPE_EDGE_RISING>,
+					      <&q6_smsm 6 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "wdog", "fatal";
+
+			status = "disabled";
+
+			smd-edge {
+				interrupts = <GIC_SPI 90 IRQ_TYPE_EDGE_RISING>;
+
+				qcom,ipc = <&l2cc 8 15>;
+				qcom,smd-edge = <1>;
+
+				label = "lpass";
+			};
+		};
+
 		etb@1a01000 {
 			compatible = "arm,coresight-etb10", "arm,primecell";
 			reg = <0x1a01000 0x1000>;
