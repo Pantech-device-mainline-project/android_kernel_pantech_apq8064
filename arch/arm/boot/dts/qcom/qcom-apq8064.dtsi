@@ -2028,8 +2028,9 @@
 
 		slim: slim@28080000 {
 			compatible = "qcom,apq8064-slim", "qcom,slim";
-			reg = <0x28080000 0x2000>, <0x0080207c 0x4>;
-			reg-names = "ctrl", "slew";
+			reg = <0x28080000 0x2000>, <0x0080207c 0x4>,
+			      <0x28084000 0x2000>;
+			reg-names = "ctrl", "slew", "bam";
 			interrupts = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&lcc SLIMBUS_SRC>, <&lcc AUDIO_SLIMBUS_CLK>;
 			clock-names = "iface", "core";
