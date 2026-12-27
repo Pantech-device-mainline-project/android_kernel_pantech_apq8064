@@ -29,6 +29,14 @@
 	chosen {
 	};
 
+	/* The input good signal of the charger */
+	usb_extcon: extcon-usb {
+		compatible = "linux,extcon-usb-gpio";
+		vbus-gpios = <&tlmm_pinmux 77 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&usb_vbus_default>;
+		pinctrl-names = "default";
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 		pinctrl-0 = <&gpio_keys_default>;
@@ -508,17 +516,26 @@
 	clock-names = "core", "iface", "bus";
 
 	dr_mode = "peripheral";
+	extcon = <&usb_extcon>;
 
 	status = "okay";
 };
 
 &usb_hs1_phy {
+	extcon = <&usb_extcon>;
 	v3p3-supply = <&pm8921_l3>;
 	v1p8-supply = <&pm8921_l4>;
 	qcom,init-seq = /bits/ 8 <0x1 0x3f>, <0x2 0x33>, <0x3 0x33>;
 };
 
 &tlmm_pinmux {
+	usb_vbus_default: usb-vbus-default-state {
+		pins = "gpio77";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
 	touch_default: touch-default-state {
 		pins = "gpio55";
 		function = "gpio";
