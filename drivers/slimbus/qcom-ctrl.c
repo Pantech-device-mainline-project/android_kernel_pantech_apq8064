@@ -3,6 +3,7 @@
  * Copyright (c) 2011-2017, The Linux Foundation
  */
 
+#include <linux/bitfield.h>
 #include <linux/irq.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -144,6 +145,24 @@
 #define	EE_APPS			1
 #define	EE_APPS_PIPES		GENMASK(22, 17)
 
+/* The BAM behind the ports, which all execution environments share */
+#define	BAM_P_TRUST_REG(n)	(0x30 + (n) * 0x80)
+#define	BAM_CTRL		0xF80
+#define	BAM_SW_RST		BIT(0)
+#define	BAM_EN			BIT(1)
+#define	BAM_DESC_CNT_TRSHLD	0xF88
+#define	BAM_SUMMING_THRESHOLD	0x8000
+#define	BAM_IRQ_EN		0xF9C
+#define	BAM_NUM_PIPES		0xFBC
+#define	BAM_NUM_PIPES_MASK	GENMASK(7, 0)
+#define	BAM_TRUST_REG		0xFF0
+#define	BAM_TRUST_EE		GENMASK(1, 0)
+#define	BAM_TRUST_RST_BLOCK	BIT(7)
+#define	BAM_TRUST_VMID		GENMASK(12, 8)
+#define	BAM_CNFG_BITS		0xFFC
+/* All the workarounds but for BAM_FULL_PIPE */
+#define	BAM_CNFG_BITS_DEFAULT	(~BIT(11))
+
 /* Resource group info for manager, and non-ported generic device-components */
 #define EE_MGR_RSC_GRP	(1 << 10)
 #define EE_NGD_2	(2 << 6)
@@ -194,6 +213,7 @@ struct qcom_slim_ctrl {
 	struct slim_framer	framer;
 	struct device		*dev;
 	void __iomem		*base;
+	void __iomem		*bam;
 	void __iomem		*slew_reg;
 
 	struct slim_ctrl_buf	rx;
@@ -1144,6 +1164,52 @@ static void qcom_slim_prg_slew(struct platform_device *pdev,
 	wmb();
 }
 
+static void qcom_slim_bam_trust(void __iomem *reg, u32 ee)
+{
+	u32 val = readl(reg);
+
+	val &= ~(BAM_TRUST_EE | BAM_TRUST_VMID);
+	val |= FIELD_PREP(BAM_TRUST_EE, ee) | FIELD_PREP(BAM_TRUST_VMID, ee);
+	writel(val, reg);
+}
+
+/*
+ * No data goes through the pipes of the applications processor, but nobody
+ * else sets up the BAM: the other processors expect to find it enabled, with
+ * their pipes assigned to them.
+ */
+static void qcom_slim_init_bam(struct qcom_slim_ctrl *ctrl)
+{
+	/* The first ones are for messages, the others belong to the ports */
+	static const u32 pipes[] = {
+		0x00FFFF98,	/* LPASS */
+		0x3F000007,	/* Applications processor */
+		0x00000060,	/* Modem */
+	};
+	unsigned int i, ee, npipes;
+	u32 val;
+
+	val = readl(ctrl->bam + BAM_CTRL);
+	writel(val | BAM_SW_RST, ctrl->bam + BAM_CTRL);
+	val &= ~BAM_SW_RST;
+	writel(val, ctrl->bam + BAM_CTRL);
+	writel(val | BAM_EN, ctrl->bam + BAM_CTRL);
+
+	writel(BAM_SUMMING_THRESHOLD, ctrl->bam + BAM_DESC_CNT_TRSHLD);
+	writel(BAM_CNFG_BITS_DEFAULT, ctrl->bam + BAM_CNFG_BITS);
+	writel(0, ctrl->bam + BAM_IRQ_EN);
+
+	npipes = readl(ctrl->bam + BAM_NUM_PIPES) & BAM_NUM_PIPES_MASK;
+	for (i = 0; i < min(npipes, 32); i++)
+		for (ee = 0; ee < ARRAY_SIZE(pipes); ee++)
+			if (pipes[ee] & BIT(i))
+				qcom_slim_bam_trust(ctrl->bam + BAM_P_TRUST_REG(i), ee);
+
+	qcom_slim_bam_trust(ctrl->bam + BAM_TRUST_REG, EE_APPS);
+	val = readl(ctrl->bam + BAM_TRUST_REG);
+	writel(val & ~BAM_TRUST_RST_BLOCK, ctrl->bam + BAM_TRUST_REG);
+}
+
 static int qcom_slim_probe(struct platform_device *pdev)
 {
 	struct qcom_slim_ctrl *ctrl;
@@ -1181,6 +1247,13 @@ static int qcom_slim_probe(struct platform_device *pdev)
 	ctrl->base = devm_platform_ioremap_resource_byname(pdev, "ctrl");
 	if (IS_ERR(ctrl->base))
 		return PTR_ERR(ctrl->base);
+
+	/* Without it only messages work */
+	if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "bam")) {
+		ctrl->bam = devm_platform_ioremap_resource_byname(pdev, "bam");
+		if (IS_ERR(ctrl->bam))
+			return PTR_ERR(ctrl->bam);
+	}
 
 	sctrl->set_laddr = qcom_set_laddr;
 	sctrl->xfer_msg = qcom_xfer_msg;
@@ -1225,6 +1298,9 @@ static int qcom_slim_probe(struct platform_device *pdev)
 	ret = clk_prepare_enable(ctrl->rclk);
 	if (ret)
 		goto err_rclk_enable_failed;
+
+	if (ctrl->bam)
+		qcom_slim_init_bam(ctrl);
 
 	ctrl->rx.base = devm_kcalloc(&pdev->dev, ctrl->rx.n, ctrl->rx.sl_sz,
 				     GFP_KERNEL);
