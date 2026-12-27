@@ -2464,6 +2464,15 @@ config SND_SOC_WCD_CLASSH
 config SND_SOC_WCD_COMMON
 	tristate
 
+config SND_SOC_WCD9310
+	tristate "WCD9310 Codec"
+	depends on SLIMBUS
+	select REGMAP_SLIMBUS
+	select REGMAP_IRQ
+	help
+	  The WCD9310 ("Tabla") is an audio codec on SLIMbus, found next to
+	  the MSM8960 and the APQ8064.
+
 config SND_SOC_WCD9335
 	tristate "WCD9335 Codec"
 	depends on SLIMBUS
