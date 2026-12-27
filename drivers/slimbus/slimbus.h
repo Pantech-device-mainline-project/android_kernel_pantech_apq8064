@@ -53,6 +53,7 @@
 
 /* Clock pause Reconfiguration messages */
 #define SLIM_MSG_MC_BEGIN_RECONFIGURATION        0x40
+#define SLIM_MSG_MC_NEXT_SUBFRAME_MODE           0x45
 #define SLIM_MSG_MC_NEXT_PAUSE_CLOCK             0x4A
 #define SLIM_MSG_MC_NEXT_DEFINE_CHANNEL          0x50
 #define SLIM_MSG_MC_NEXT_DEFINE_CONTENT          0x51
