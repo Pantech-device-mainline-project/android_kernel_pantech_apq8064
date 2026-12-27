@@ -292,9 +292,10 @@ static int wcnss_start(struct rproc *rproc)
 		goto disable_iris;
 	}
 
-	ret = wait_for_completion_timeout(&wcnss->start_done,
-					  msecs_to_jiffies(5000));
-	if (wcnss->ready_irq > 0 && ret == 0) {
+	/* The RIVA has no ready interrupt, the votes stay long enough for it */
+	if (wcnss->ready_irq > 0 &&
+	    !wait_for_completion_timeout(&wcnss->start_done,
+					 msecs_to_jiffies(5000))) {
 		/* We have a ready_irq, but it didn't fire in time. */
 		dev_err(wcnss->dev, "start timed out\n");
 		qcom_pas_shutdown(WCNSS_PAS_ID);
