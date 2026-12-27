@@ -199,6 +199,15 @@
 		power-source = <PM8921_GPIO_S4>;
 	};
 
+	nfc_default: nfc-default-state {
+		pins = "gpio7", "gpio22";
+		function = "normal";
+		output-low;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
 	sdcard_detect_default: sdcard-detect-default-state {
 		pins = "gpio24";
 		function = "normal";
@@ -255,6 +264,29 @@
 
 &gpu {
 	#cooling-cells = <2>;
+};
+
+&gsbi1 {
+	qcom,mode = <GSBI_PROT_I2C>;
+
+	status = "okay";
+};
+
+&gsbi1_i2c {
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	nfc@28 {
+		compatible = "nxp,pn544";
+		reg = <0x28>;
+		interrupts-extended = <&tlmm_pinmux 29 IRQ_TYPE_LEVEL_HIGH>;
+		irq-gpios = <&tlmm_pinmux 29 GPIO_ACTIVE_HIGH>;
+		enable-gpios = <&pm8921_gpio 7 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&pm8921_gpio 22 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&nfc_irq_default>, <&nfc_default>;
+		pinctrl-names = "default";
+	};
 };
 
 &gsbi3 {
@@ -676,6 +708,13 @@
 };
 
 &tlmm_pinmux {
+	nfc_irq_default: nfc-irq-default-state {
+		pins = "gpio29";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
 	fuel_gauge_i2c_default: fuel-gauge-i2c-default-state {
 		pins = "gpio1", "gpio37";
 		function = "gpio";
