@@ -56,6 +56,15 @@ struct mdp4_crtc {
 
 	struct mdp_irq vblank;
 	struct mdp_irq err;
+
+	/*
+	 * Command mode: each frame is started by software, and is complete
+	 * when the DMA has sent it to the panel.
+	 */
+	bool cmd_mode;
+	atomic_t kicked;
+	struct mdp_irq dma_done;
+	wait_queue_head_t dma_done_wq;
 };
 #define to_mdp4_crtc(x) container_of(x, struct mdp4_crtc, base)
 
@@ -219,6 +228,7 @@ static void mdp4_crtc_mode_set_nofb(struct drm_crtc *crtc)
 	enum mdp4_dma dma = mdp4_crtc->dma;
 	int ovlp = mdp4_crtc->ovlp;
 	struct drm_display_mode *mode;
+	struct drm_encoder *encoder;
 
 	if (WARN_ON(!crtc->state))
 		return;
@@ -227,6 +237,19 @@ static void mdp4_crtc_mode_set_nofb(struct drm_crtc *crtc)
 
 	DBG("%s: set mode: " DRM_MODE_FMT,
 			mdp4_crtc->name, DRM_MODE_ARG(mode));
+
+	mdp4_crtc->cmd_mode = false;
+	drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
+		if (encoder->encoder_type == DRM_MODE_ENCODER_DSI)
+			mdp4_crtc->cmd_mode = mdp4_kms->dsi_cmd_mode;
+
+	/*
+	 * In video mode DMA_DONE comes with each refresh. In command mode it
+	 * only comes for the frames that are sent, so use the read pointer,
+	 * which follows the TE signal of the panel.
+	 */
+	mdp4_crtc->vblank.irqmask = mdp4_crtc->cmd_mode ?
+			MDP4_IRQ_PRIMARY_RDPTR : dma2irq(dma);
 
 	mdp4_write(mdp4_kms, REG_MDP4_DMA_SRC_SIZE(dma),
 			MDP4_DMA_SRC_SIZE_WIDTH(mode->hdisplay) |
@@ -340,7 +363,10 @@ static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 
 	blend_setup(crtc);
 	crtc_flush(crtc);
-	request_pending(crtc, PENDING_FLIP);
+
+	/* In command mode the start of the transfer completes the flip */
+	if (!mdp4_crtc->cmd_mode)
+		request_pending(crtc, PENDING_FLIP);
 }
 
 #define CURSOR_WIDTH 64
@@ -411,6 +437,10 @@ static int mdp4_crtc_cursor_set(struct drm_crtc *crtc,
 	unsigned long flags;
 	uint64_t iova;
 	int ret;
+
+	/* It would not move without a new frame, let userspace draw it */
+	if (mdp4_crtc->cmd_mode)
+		return -ENXIO;
 
 	if ((width > CURSOR_WIDTH) || (height > CURSOR_HEIGHT)) {
 		DRM_DEV_ERROR(dev->dev, "bad cursor size: %dx%d\n", width, height);
@@ -522,6 +552,94 @@ static void mdp4_crtc_err_irq(struct mdp_irq *irq, uint32_t irqstatus)
 	crtc_flush(crtc);
 }
 
+static void mdp4_crtc_dma_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
+{
+	struct mdp4_crtc *mdp4_crtc = container_of(irq, struct mdp4_crtc, dma_done);
+	struct drm_crtc *crtc = &mdp4_crtc->base;
+
+	mdp_irq_unregister(&get_kms(crtc)->base, &mdp4_crtc->dma_done);
+
+	/* If the TE did not come first */
+	complete_flip(crtc, NULL);
+
+	atomic_set(&mdp4_crtc->kicked, 0);
+	wake_up_all(&mdp4_crtc->dma_done_wq);
+}
+
+static void mdp4_crtc_wait_for_dma_done(struct drm_crtc *crtc);
+
+/*
+ * Whether a frame started now is sent in this refresh of the panel: the
+ * transfer starts at a given line after the TE (see the tear check). Without
+ * a recent TE it is not.
+ */
+static bool mdp4_crtc_before_start_pos(struct drm_crtc *crtc)
+{
+	const struct drm_display_mode *mode = &crtc->state->adjusted_mode;
+	u32 lines_per_sec = mode->vtotal * drm_mode_vrefresh(mode);
+	u32 start_pos = mdp4_read(get_kms(crtc), REG_MDP4_START_POS_PRIM);
+	ktime_t te;
+
+	if (!lines_per_sec)
+		return false;
+
+	drm_crtc_vblank_count_and_time(crtc, &te);
+
+	return ktime_us_delta(ktime_get(), te) <
+			div_u64((u64)start_pos * USEC_PER_SEC, lines_per_sec);
+}
+
+/* Start the transfer of a frame to a command mode panel */
+void mdp4_crtc_kickoff(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	struct mdp4_kms *mdp4_kms = get_kms(crtc);
+
+	if (!mdp4_crtc->cmd_mode || !mdp4_crtc->enabled)
+		return;
+
+	mdp4_crtc_wait_for_dma_done(crtc);
+
+	atomic_set(&mdp4_crtc->kicked, 1);
+	mdp_irq_register(&mdp4_kms->base, &mdp4_crtc->dma_done);
+
+	/* The mixer feeds the DMA, which waits for the tear check */
+	mdp4_write(mdp4_kms, mdp4_crtc->ovlp ? REG_MDP4_OVLP1_KICK :
+			REG_MDP4_OVLP0_KICK, 0);
+
+	/*
+	 * The panel shows the last frame from its own memory, and the transfer
+	 * of that is over: its buffers are free already. So complete the flip
+	 * at the TE of the refresh that the new frame is sent in, and not at
+	 * the end of the transfer, which is most of a refresh later.
+	 */
+	if (mdp4_crtc_before_start_pos(crtc))
+		complete_flip(crtc, NULL);
+	else
+		request_pending(crtc, PENDING_FLIP);
+}
+
+static void mdp4_crtc_wait_for_dma_done(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	struct mdp4_kms *mdp4_kms = get_kms(crtc);
+
+	if (wait_event_timeout(mdp4_crtc->dma_done_wq,
+			       !atomic_read(&mdp4_crtc->kicked),
+			       msecs_to_jiffies(100)))
+		return;
+
+	dev_warn_ratelimited(crtc->dev->dev,
+			"%s: frame time out, status=%08x intr=%08x\n",
+			mdp4_crtc->name,
+			mdp4_read(mdp4_kms, REG_MDP4_DISP_STATUS),
+			mdp4_read(mdp4_kms, REG_MDP4_INTR_STATUS));
+
+	mdp_irq_unregister(&mdp4_kms->base, &mdp4_crtc->dma_done);
+	atomic_set(&mdp4_crtc->kicked, 0);
+	complete_flip(crtc, NULL);
+}
+
 static void mdp4_crtc_wait_for_flush_done(struct drm_crtc *crtc)
 {
 	struct drm_device *dev = crtc->dev;
@@ -602,13 +720,18 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 	mdp4_write(mdp4_kms, REG_MDP4_DISP_INTF_SEL, intf_sel);
 }
 
+/* Before anything of the next frame is written */
+void mdp4_crtc_prepare_commit(struct drm_crtc *crtc)
+{
+	if (to_mdp4_crtc(crtc)->cmd_mode)
+		mdp4_crtc_wait_for_dma_done(crtc);
+}
+
 void mdp4_crtc_wait_for_commit_done(struct drm_crtc *crtc)
 {
-	/* wait_for_flush_done is the only case for now.
-	 * Later we will have command mode CRTC to wait for
-	 * other event.
-	 */
-	mdp4_crtc_wait_for_flush_done(crtc);
+	/* In command mode it is the next commit that waits for the transfer */
+	if (!to_mdp4_crtc(crtc)->cmd_mode)
+		mdp4_crtc_wait_for_flush_done(crtc);
 }
 
 static const char *dma_names[] = {
@@ -644,6 +767,10 @@ struct drm_crtc *mdp4_crtc_init(struct drm_device *dev,
 
 	mdp4_crtc->vblank.irqmask = dma2irq(mdp4_crtc->dma);
 	mdp4_crtc->vblank.irq = mdp4_crtc_vblank_irq;
+
+	mdp4_crtc->dma_done.irqmask = dma2irq(mdp4_crtc->dma);
+	mdp4_crtc->dma_done.irq = mdp4_crtc_dma_done_irq;
+	init_waitqueue_head(&mdp4_crtc->dma_done_wq);
 
 	mdp4_crtc->err.irqmask = dma2err(mdp4_crtc->dma);
 	mdp4_crtc->err.irq = mdp4_crtc_err_irq;

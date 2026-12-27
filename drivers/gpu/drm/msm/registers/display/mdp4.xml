@@ -115,6 +115,8 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 	<reg32 offset="0x00010" name="DMA_S_KICK"/>
 	<reg32 offset="0x00014" name="DMA_E_KICK"/>
 	<reg32 offset="0x00018" name="DISP_STATUS"/>
+	<!-- the bits clear themselves when the reset is complete -->
+	<reg32 offset="0x0001c" name="SW_RESET"/>
 
 	<reg32 offset="0x00038" name="DISP_INTF_SEL">
 		<bitfield name="PRIM" low="0" high="1" type="mdp4_intf"/>
@@ -133,8 +135,36 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 	<reg32 offset="0x00070" name="PORTMAP_MODE"/>
 
 	<!-- mdp chip-select controller: -->
+	<!-- DSI command mode: -->
+	<reg32 offset="0x000a0" name="DSI_CMD_MODE_ID_MAP">
+		<!-- DSI stream that each DMA goes to -->
+		<bitfield name="DMA_P" low="0" high="1" type="uint"/>
+		<bitfield name="DMA_S" low="4" high="5" type="uint"/>
+	</reg32>
+	<reg32 offset="0x000a4" name="DSI_CMD_MODE_TRIGGER_EN"/>
 	<reg32 offset="0x000c0" name="CS_CONTROLLER0"/>
 	<reg32 offset="0x000c4" name="CS_CONTROLLER1"/>
+
+	<!-- tear check of the primary interface, for command mode panels: -->
+	<reg32 offset="0x00100" name="SYNC_CONFIG_PRIM">
+		<!-- vsync_clk cycles for each line -->
+		<bitfield name="COUNT" low="0" high="18" type="uint"/>
+		<bitfield name="COUNTER_EN" pos="19" type="boolean"/>
+		<!-- the TE signal of the panel restarts the counter -->
+		<bitfield name="IN_EN" pos="20" type="boolean"/>
+		<bitfield name="HEIGHT" low="21" high="31" type="uint"/>
+	</reg32>
+	<reg32 offset="0x00128" name="VSYNC_INIT_VAL_PRIM" type="uint"/>
+	<reg32 offset="0x00200" name="SYNC_THRESH_PRIM">
+		<bitfield name="START" low="0" high="15" type="uint"/>
+		<bitfield name="CONTINUE" low="16" high="31" type="uint"/>
+	</reg32>
+	<reg32 offset="0x0020c" name="TEAR_CHECK_EN">
+		<bitfield name="PRIM" pos="0" type="boolean"/>
+		<bitfield name="SEC" pos="1" type="boolean"/>
+	</reg32>
+	<reg32 offset="0x00210" name="START_POS_PRIM" type="uint"/>
+	<reg32 offset="0x0021c" name="RD_PTR_IRQ_PRIM" type="uint"/>
 
 	<reg32 offset="0x100f0" name="LAYERMIXER2_IN_CFG" type="mdp4_layermixer_in_cfg"/>
 	<reg32 offset="0x100fc" name="LAYERMIXER_IN_CFG_UPDATE_METHOD"/>

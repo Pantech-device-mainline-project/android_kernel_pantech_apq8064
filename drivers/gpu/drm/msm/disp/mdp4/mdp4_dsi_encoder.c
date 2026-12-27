@@ -26,6 +26,66 @@ static struct mdp4_kms *get_kms(struct drm_encoder *encoder)
 	return to_mdp4_kms(to_mdp_kms(priv->kms));
 }
 
+/*
+ * A counter in the MDP, restarted by the TE signal, follows the line that the
+ * panel reads from its memory. The transfer of a frame starts at a given line.
+ */
+static int mdp4_dsi_cmd_tearcheck_enable(struct drm_encoder *encoder)
+{
+	struct mdp4_kms *mdp4_kms = get_kms(encoder);
+	struct drm_display_mode *mode = &encoder->crtc->state->adjusted_mode;
+	u32 lines_per_sec = mode->vtotal * drm_mode_vrefresh(mode);
+	u32 start_pos, en;
+	int ret;
+
+	if (!lines_per_sec)
+		return -EINVAL;
+
+	ret = clk_prepare_enable(mdp4_kms->vsync_clk);
+	if (ret)
+		return ret;
+
+	/*
+	 * The height is where the counter wraps without TE. Keep it as far as
+	 * possible from the real one, so that only TE does it when it works.
+	 */
+	mdp4_write(mdp4_kms, REG_MDP4_SYNC_CONFIG_PRIM,
+			MDP4_SYNC_CONFIG_PRIM_COUNT(clk_get_rate(mdp4_kms->vsync_clk) /
+						    lines_per_sec) |
+			MDP4_SYNC_CONFIG_PRIM_COUNTER_EN |
+			MDP4_SYNC_CONFIG_PRIM_IN_EN |
+			MDP4_SYNC_CONFIG_PRIM_HEIGHT(min(2 * mode->vtotal, 2047)));
+
+	/* If these two are equal, the hardware can miss interrupts */
+	mdp4_write(mdp4_kms, REG_MDP4_VSYNC_INIT_VAL_PRIM, 0);
+	mdp4_write(mdp4_kms, REG_MDP4_RD_PTR_IRQ_PRIM, 1);
+
+	/*
+	 * The link takes hdisplay / htotal of the refresh period to send a
+	 * frame. Wait for the rest of it, or the transfer would get ahead of
+	 * the lines that the panel is reading.
+	 */
+	start_pos = mode->vtotal * (mode->htotal - mode->hdisplay) / mode->htotal;
+	mdp4_write(mdp4_kms, REG_MDP4_START_POS_PRIM, max(start_pos, 4));
+	mdp4_write(mdp4_kms, REG_MDP4_SYNC_THRESH_PRIM,
+			MDP4_SYNC_THRESH_PRIM_START(2) |
+			MDP4_SYNC_THRESH_PRIM_CONTINUE(4));
+
+	en = mdp4_read(mdp4_kms, REG_MDP4_TEAR_CHECK_EN);
+	mdp4_write(mdp4_kms, REG_MDP4_TEAR_CHECK_EN, en | MDP4_TEAR_CHECK_EN_PRIM);
+
+	return 0;
+}
+
+static void mdp4_dsi_cmd_tearcheck_disable(struct drm_encoder *encoder)
+{
+	struct mdp4_kms *mdp4_kms = get_kms(encoder);
+	u32 en = mdp4_read(mdp4_kms, REG_MDP4_TEAR_CHECK_EN);
+
+	mdp4_write(mdp4_kms, REG_MDP4_TEAR_CHECK_EN, en & ~MDP4_TEAR_CHECK_EN_PRIM);
+	clk_disable_unprepare(mdp4_kms->vsync_clk);
+}
+
 static void mdp4_dsi_encoder_mode_set(struct drm_encoder *encoder,
 				      struct drm_display_mode *mode,
 				      struct drm_display_mode *adjusted_mode)
@@ -38,6 +98,10 @@ static void mdp4_dsi_encoder_mode_set(struct drm_encoder *encoder,
 	mode = adjusted_mode;
 
 	DBG("set mode: " DRM_MODE_FMT, DRM_MODE_ARG(mode));
+
+	/* The rest is the timing generator of video mode */
+	if (mdp4_kms->dsi_cmd_mode)
+		return;
 
 	ctrl_pol = 0;
 	if (mode->flags & DRM_MODE_FLAG_NHSYNC)
@@ -88,6 +152,13 @@ static void mdp4_dsi_encoder_disable(struct drm_encoder *encoder)
 	if (!mdp4_dsi_encoder->enabled)
 		return;
 
+	if (mdp4_kms->dsi_cmd_mode) {
+		/* The commit has waited for the last frame already */
+		mdp4_dsi_cmd_tearcheck_disable(encoder);
+		mdp4_dsi_encoder->enabled = false;
+		return;
+	}
+
 	mdp4_write(mdp4_kms, REG_MDP4_DSI_ENABLE, 0);
 
 	/*
@@ -110,6 +181,31 @@ static void mdp4_dsi_encoder_enable(struct drm_encoder *encoder)
 
 	if (mdp4_dsi_encoder->enabled)
 		return;
+
+	if (mdp4_kms->dsi_cmd_mode) {
+		if (mdp4_dsi_cmd_tearcheck_enable(encoder)) {
+			DRM_DEV_ERROR(encoder->dev->dev, "failed to enable tear check\n");
+			return;
+		}
+
+		mdp4_crtc_set_config(encoder->crtc,
+				MDP4_DMA_CONFIG_DITHER_EN |
+				MDP4_DMA_CONFIG_R_BPC(BPC8) |
+				MDP4_DMA_CONFIG_G_BPC(BPC8) |
+				MDP4_DMA_CONFIG_B_BPC(BPC8) |
+				MDP4_DMA_CONFIG_PACK(0x21));
+
+		mdp4_crtc_set_intf(encoder->crtc, INTF_DSI_CMD, 0);
+
+		/* The start of the overlay is the trigger, not the DSI */
+		mdp4_write(mdp4_kms, REG_MDP4_DSI_CMD_MODE_ID_MAP,
+				MDP4_DSI_CMD_MODE_ID_MAP_DMA_P(0) |
+				MDP4_DSI_CMD_MODE_ID_MAP_DMA_S(1));
+		mdp4_write(mdp4_kms, REG_MDP4_DSI_CMD_MODE_TRIGGER_EN, 0);
+
+		mdp4_dsi_encoder->enabled = true;
+		return;
+	}
 
 	mdp4_crtc_set_config(encoder->crtc,
 			MDP4_DMA_CONFIG_PACK_ALIGN_MSB |

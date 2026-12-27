@@ -5,6 +5,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/iopoll.h>
 
 #include <drm/drm_bridge.h>
 #include <drm/drm_bridge_connector.h>
@@ -29,6 +30,26 @@ int msm_count_mdp4(void)
 	return count;
 }
 
+/*
+ * The boot loader can leave the DMA in the middle of a frame for a command
+ * mode panel, and it would not start another one then. In video mode the reset
+ * can stall the DMA instead.
+ */
+static void mdp4_sw_reset(struct mdp4_kms *mdp4_kms)
+{
+	u32 val;
+
+	mdp4_enable(mdp4_kms);
+
+	/* The engines that the vendor kernel resets, their names are not known */
+	mdp4_write(mdp4_kms, REG_MDP4_SW_RESET, 0x17);
+	if (readl_poll_timeout(mdp4_kms->mmio + REG_MDP4_SW_RESET, val,
+			       !(val & 0x17), 10, 10000))
+		DRM_DEV_ERROR(mdp4_kms->dev->dev, "reset time out: %08x\n", val);
+
+	mdp4_disable(mdp4_kms);
+}
+
 static int mdp4_hw_init(struct msm_kms *kms)
 {
 	struct mdp4_kms *mdp4_kms = to_mdp4_kms(to_mdp_kms(kms));
@@ -37,6 +58,9 @@ static int mdp4_hw_init(struct msm_kms *kms)
 	unsigned long clk;
 
 	pm_runtime_get_sync(dev->dev);
+
+	if (mdp4_kms->dsi_cmd_mode)
+		mdp4_sw_reset(mdp4_kms);
 
 	if (mdp4_kms->rev > 1) {
 		mdp4_write(mdp4_kms, REG_MDP4_CS_CONTROLLER0, 0x0707ffff);
@@ -100,9 +124,24 @@ static void mdp4_disable_commit(struct msm_kms *kms)
 	mdp4_disable(mdp4_kms);
 }
 
+static void mdp4_prepare_commit(struct msm_kms *kms,
+				struct drm_atomic_commit *state)
+{
+	struct drm_crtc_state *crtc_state;
+	struct drm_crtc *crtc;
+	int i;
+
+	for_each_new_crtc_in_state(state, crtc, crtc_state, i)
+		mdp4_crtc_prepare_commit(crtc);
+}
+
 static void mdp4_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
 {
-	/* TODO */
+	struct mdp4_kms *mdp4_kms = to_mdp4_kms(to_mdp_kms(kms));
+	struct drm_crtc *crtc;
+
+	for_each_crtc_mask(mdp4_kms->dev, crtc, crtc_mask)
+		mdp4_crtc_kickoff(crtc);
 }
 
 static void mdp4_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
@@ -165,6 +204,7 @@ static const struct mdp_kms_funcs kms_funcs = {
 		.disable_vblank  = mdp4_disable_vblank,
 		.enable_commit   = mdp4_enable_commit,
 		.disable_commit  = mdp4_disable_commit,
+		.prepare_commit  = mdp4_prepare_commit,
 		.flush_commit    = mdp4_flush_commit,
 		.wait_flush      = mdp4_wait_flush,
 		.complete_commit = mdp4_complete_commit,
@@ -290,6 +330,13 @@ static int mdp4_modeset_init_intf(struct mdp4_kms *mdp4_kms,
 			DRM_DEV_ERROR(dev->dev, "failed to initialize DSI: %d\n",
 				ret);
 			return ret;
+		}
+
+		mdp4_kms->dsi_cmd_mode =
+			msm_dsi_is_cmd_mode(priv->kms->dsi[dsi_id]);
+		if (mdp4_kms->dsi_cmd_mode && !mdp4_kms->vsync_clk) {
+			DRM_DEV_ERROR(dev->dev, "command mode needs vsync_clk\n");
+			return -ENODEV;
 		}
 
 		break;
@@ -552,6 +599,11 @@ static int mdp4_probe(struct platform_device *pdev)
 	mdp4_kms->lut_clk = devm_clk_get_optional(&pdev->dev, "lut_clk");
 	if (IS_ERR(mdp4_kms->lut_clk))
 		return dev_err_probe(dev, PTR_ERR(mdp4_kms->lut_clk), "failed to get lut_clk\n");
+
+	/* Only for command mode panels */
+	mdp4_kms->vsync_clk = devm_clk_get_optional(&pdev->dev, "vsync_clk");
+	if (IS_ERR(mdp4_kms->vsync_clk))
+		return dev_err_probe(dev, PTR_ERR(mdp4_kms->vsync_clk), "failed to get vsync_clk\n");
 
 	return msm_drv_probe(&pdev->dev, mdp4_kms_init, &mdp4_kms->base.base);
 }

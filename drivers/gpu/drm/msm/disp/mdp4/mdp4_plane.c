@@ -84,7 +84,9 @@ static int mdp4_plane_prepare_fb(struct drm_plane *plane,
 
 	drm_gem_plane_helper_prepare_fb(plane, new_state);
 
-	return msm_framebuffer_prepare(new_state->fb, false);
+	/* A command mode panel only gets a new frame when it is told to */
+	return msm_framebuffer_prepare(new_state->fb,
+				       get_kms(plane)->dsi_cmd_mode);
 }
 
 static void mdp4_plane_cleanup_fb(struct drm_plane *plane,
@@ -97,7 +99,7 @@ static void mdp4_plane_cleanup_fb(struct drm_plane *plane,
 		return;
 
 	DBG("%s: cleanup: FB[%u]", mdp4_plane->name, fb->base.id);
-	msm_framebuffer_cleanup(fb, false);
+	msm_framebuffer_cleanup(fb, get_kms(plane)->dsi_cmd_mode);
 }
 
 
