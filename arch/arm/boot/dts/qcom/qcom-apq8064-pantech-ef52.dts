@@ -644,6 +644,8 @@
 
 /* Wi-Fi, Bluetooth and FM */
 &riva {
+	firmware-name = "image/wcnss.mdt";
+
 	pinctrl-0 = <&riva_wlan_pin_a>, <&riva_bt_pin_a>, <&riva_fm_pin_a>;
 	pinctrl-names = "default";
 
