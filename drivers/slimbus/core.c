@@ -65,6 +65,12 @@ static int slim_device_probe(struct device *dev)
 	struct slim_driver	*sbdrv = to_slim_driver(dev->driver);
 	int ret;
 
+	/*
+	 * The device may have reported present before it had a driver, which
+	 * still has to hear of it.
+	 */
+	sbdev->status = SLIM_DEVICE_STATUS_DOWN;
+
 	ret = sbdrv->probe(sbdev);
 	if (ret)
 		return ret;
