@@ -336,7 +336,8 @@ static void msm_iommu_domain_free(struct iommu_domain *domain)
 	spin_unlock_irqrestore(&msm_iommu_lock, flags);
 }
 
-static int msm_iommu_domain_config(struct msm_priv *priv)
+static int msm_iommu_domain_config(struct msm_priv *priv,
+				   struct device *iommu_dev)
 {
 	spin_lock_init(&priv->pgtlock);
 
@@ -345,7 +346,11 @@ static int msm_iommu_domain_config(struct msm_priv *priv)
 		.ias = 32,
 		.oas = 32,
 		.tlb = &msm_iommu_flush_ops,
-		.iommu_dev = priv->dev,
+		/*
+		 * The IOMMU is what reads the tables. For the master they would
+		 * be mapped by the IOMMU itself, in the domain they describe.
+		 */
+		.iommu_dev = iommu_dev,
 	};
 
 	priv->iop = alloc_io_pgtable_ops(ARM_V7S, &priv->cfg, priv);
@@ -400,8 +405,16 @@ static int msm_iommu_attach_dev(struct iommu_domain *domain, struct device *dev,
 	struct msm_priv *priv = to_msm_priv(domain);
 	struct msm_iommu_ctx_dev *master;
 
+	spin_lock_irqsave(&msm_iommu_lock, flags);
+	iommu = find_iommu_for_dev(dev);
+	spin_unlock_irqrestore(&msm_iommu_lock, flags);
+	if (!iommu)
+		return -ENODEV;
+
 	priv->dev = dev;
-	msm_iommu_domain_config(priv);
+	ret = msm_iommu_domain_config(priv, iommu->dev);
+	if (ret)
+		return ret;
 
 	spin_lock_irqsave(&msm_iommu_lock, flags);
 	list_for_each_entry(iommu, &qcom_iommu_devices, dev_node) {
@@ -447,7 +460,7 @@ static int msm_iommu_identity_attach(struct iommu_domain *identity_domain,
 {
 	struct msm_priv *priv;
 	unsigned long flags;
-	struct msm_iommu_dev *iommu;
+	struct msm_iommu_dev *iommu, *next;
 	struct msm_iommu_ctx_dev *master;
 	int ret = 0;
 
@@ -455,10 +468,9 @@ static int msm_iommu_identity_attach(struct iommu_domain *identity_domain,
 		return 0;
 
 	priv = to_msm_priv(old);
-	free_io_pgtable_ops(priv->iop);
 
 	spin_lock_irqsave(&msm_iommu_lock, flags);
-	list_for_each_entry(iommu, &priv->list_attached, dom_node) {
+	list_for_each_entry_safe(iommu, next, &priv->list_attached, dom_node) {
 		ret = __enable_clocks(iommu);
 		if (ret)
 			goto fail;
@@ -468,9 +480,17 @@ static int msm_iommu_identity_attach(struct iommu_domain *identity_domain,
 			__reset_context(iommu->base, master->num);
 		}
 		__disable_clocks(iommu);
+		list_del(&iommu->dom_node);
 	}
 fail:
 	spin_unlock_irqrestore(&msm_iommu_lock, flags);
+
+	/* Only once the hardware does not walk the tables any more */
+	if (!ret) {
+		free_io_pgtable_ops(priv->iop);
+		priv->iop = NULL;
+	}
+
 	return ret;
 }
 
