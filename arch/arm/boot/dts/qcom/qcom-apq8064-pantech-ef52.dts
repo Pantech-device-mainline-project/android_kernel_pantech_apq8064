@@ -5,6 +5,7 @@
  *
  * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
  */
+#include <dt-bindings/clock/qcom,lcc-msm8960.h>
 #include <dt-bindings/power/summit,smb347-charger.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
@@ -110,7 +111,7 @@
 
 	gpio-keys {
 		compatible = "gpio-keys";
-		pinctrl-0 = <&gpio_keys_default>;
+		pinctrl-0 = <&gpio_keys_default>, <&headphone_detect_default>;
 		pinctrl-names = "default";
 
 		key-volume-up {
@@ -125,6 +126,31 @@
 			gpios = <&pm8921_gpio 10 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_VOLUMEDOWN>;
 			debounce-interval = <15>;
+		};
+
+		switch-headphone-insert {
+			label = "Headphone Insert";
+			gpios = <&pm8921_gpio 38 GPIO_ACTIVE_HIGH>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_HEADPHONE_INSERT>;
+			debounce-interval = <200>;
+		};
+	};
+
+	i2c-amplifier {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm_pinmux 71 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm_pinmux 70 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		pinctrl-0 = <&amplifier_i2c_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* LINE1 is the headphone output of the codec, LINE2 the speaker's */
+		yda165: amplifier@6c {
+			compatible = "yamaha,yda165";
+			reg = <0x6c>;
 		};
 	};
 
@@ -176,6 +202,77 @@
 			};
 		};
 	};
+
+	sound {
+		compatible = "qcom,apq8096-sndcard";
+		model = "EF52";
+		aux-devs = <&yda165>;
+		audio-routing = "LINE1", "HEADPHONE",
+				"LINE2", "LINEOUT2",
+				"LINE2", "LINEOUT4",
+				"AMIC1", "MIC BIAS1 External",
+				"AMIC2", "MIC BIAS2 External",
+				"AMIC3", "MIC BIAS3 External",
+				"AMIC4", "MIC BIAS4 External",
+				"AMIC5", "MIC BIAS4 External",
+				"AMIC6", "MIC BIAS1 External";
+
+		mm1-dai-link {
+			link-name = "MultiMedia1";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+			};
+		};
+
+		mm2-dai-link {
+			link-name = "MultiMedia2";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+			};
+		};
+
+		mm3-dai-link {
+			link-name = "MultiMedia3";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+			};
+		};
+
+		slim-dai-link {
+			link-name = "SLIM Playback";
+
+			cpu {
+				sound-dai = <&q6afedai SLIMBUS_0_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&wcd9310 0>;
+			};
+		};
+
+		slimcap-dai-link {
+			link-name = "SLIM Capture";
+
+			cpu {
+				sound-dai = <&q6afedai SLIMBUS_0_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&wcd9310 1>;
+			};
+		};
+	};
 };
 
 &pm8821 {
@@ -219,6 +316,22 @@
 		input-enable;
 		bias-pull-up;
 		qcom,pull-up-strength = <PMIC_GPIO_PULL_UP_30>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
+	headphone_detect_default: headphone-detect-default-state {
+		pins = "gpio38";
+		function = "normal";
+		input-enable;
+		bias-disable;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
+	codec_reset_default: codec-reset-default-state {
+		pins = "gpio34";
+		function = "normal";
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
 		power-source = <PM8921_GPIO_S4>;
 	};
 
@@ -680,6 +793,40 @@
 	status = "okay";
 };
 
+&slim {
+	status = "okay";
+
+	wcd9310_ifd: interface@0,0 {
+		compatible = "slim217,60";
+		reg = <0 0>;
+	};
+
+	wcd9310: codec@1,0 {
+		compatible = "slim217,60";
+		reg = <1 0>;
+
+		clocks = <&lcc CODEC_I2S_SPKR_OSR_CLK>;
+		clock-names = "mclk";
+
+		interrupts-extended = <&tlmm_pinmux 42 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&pm8921_gpio 34 GPIO_ACTIVE_LOW>;
+		slim-ifc-dev = <&wcd9310_ifd>;
+
+		pinctrl-0 = <&codec_mclk_default>, <&codec_irq_default>,
+			    <&codec_reset_default>;
+		pinctrl-names = "default";
+
+		vdd-io-supply = <&pm8921_s4>;
+		vdd-cp-supply = <&pm8921_s4>;
+		vdd-tx-supply = <&pm8921_s4>;
+		vdd-rx-supply = <&pm8921_s4>;
+		vdd-dig-supply = <&pm8921_l25>;
+		vdd-a-supply = <&pm8921_l25>;
+
+		#sound-dai-cells = <1>;
+	};
+};
+
 /* Wi-Fi, Bluetooth and FM */
 &riva {
 	firmware-name = "image/wcnss.mdt";
@@ -767,6 +914,27 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
+	};
+
+	amplifier_i2c_default: amplifier-i2c-default-state {
+		pins = "gpio70", "gpio71";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	codec_mclk_default: codec-mclk-default-state {
+		pins = "gpio39";
+		function = "codec_spkr_i2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	codec_irq_default: codec-irq-default-state {
+		pins = "gpio42";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
 	};
 
 	charger_irq_default: charger-irq-default-state {
