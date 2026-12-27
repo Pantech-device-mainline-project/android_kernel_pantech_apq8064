@@ -26,6 +26,15 @@
 #define ADM_CMD_DEVICE_CLOSE_V5		0x00010327
 #define ADM_CMD_MATRIX_MAP_ROUTINGS_V5	0x00010325
 
+/* The first version of the commands, up to the Hexagon v4 */
+#define ADM_V1_CMD_MATRIX_MAP_ROUTINGS	0x00010301
+#define ADM_V1_CMD_COPP_OPEN		0x00010304
+#define ADM_V1_CMD_COPP_CLOSE		0x00010305
+#define ADM_V1_CMDRSP_COPP_OPEN		0x0001030A
+#define ADM_V1_DEFAULT_COPP_TOPOLOGY	0x00010be3
+#define ADM_V1_NO_ENDPOINT		0xFFFF
+#define ADM_V1_MAX_COPPS		5
+
 #define TIMEOUT_MS 1000
 #define RESET_COPP_ID 99
 #define INVALID_COPP_ID 0xFF
@@ -63,6 +72,7 @@ struct q6adm {
 	struct aprv2_ibasic_rsp_result_t result;
 	struct mutex lock;
 	wait_queue_head_t matrix_map_wait;
+	bool v1;
 };
 
 struct q6adm_cmd_device_open_v5 {
@@ -75,6 +85,17 @@ struct q6adm_cmd_device_open_v5 {
 	u16 bit_width;
 	u32 sample_rate;
 	u8 dev_channel_mapping[8];
+} __packed;
+
+struct q6adm_v1_cmd_copp_open {
+	u16 flags;
+	u16 mode_of_operation;
+	u16 endpoint_id_1;
+	u16 endpoint_id_2;
+	u32 topology_id;
+	u16 channel_config;
+	u16 reserved;
+	u32 sample_rate;
 } __packed;
 
 struct q6adm_cmd_matrix_map_routings_v5 {
@@ -163,7 +184,7 @@ static int q6adm_device_close(struct q6adm *adm, struct q6copp *copp,
 	close.hdr.src_port = port_id;
 	close.hdr.dest_port = copp->id;
 	close.hdr.token = port_id << 16 | copp_idx;
-	close.hdr.opcode = ADM_CMD_DEVICE_CLOSE_V5;
+	close.hdr.opcode = adm->v1 ? ADM_V1_CMD_COPP_CLOSE : ADM_CMD_DEVICE_CLOSE_V5;
 
 	return q6adm_apr_send_copp_pkt(adm, copp, &close, 0);
 }
@@ -219,6 +240,8 @@ static int q6adm_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		switch (result->opcode) {
 		case ADM_CMD_DEVICE_OPEN_V5:
 		case ADM_CMD_DEVICE_CLOSE_V5:
+		case ADM_V1_CMD_COPP_OPEN:
+		case ADM_V1_CMD_COPP_CLOSE:
 			list_for_each_entry(copp, &adm->copps_list, node) {
 				if ((port_idx == copp->afe_port) && (copp_idx == copp->copp_idx)) {
 					copp->result = *result;
@@ -228,6 +251,7 @@ static int q6adm_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 			}
 			break;
 		case ADM_CMD_MATRIX_MAP_ROUTINGS_V5:
+		case ADM_V1_CMD_MATRIX_MAP_ROUTINGS:
 			adm->result = *result;
 			wake_up(&adm->matrix_map_wait);
 			break;
@@ -239,6 +263,7 @@ static int q6adm_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		}
 		return 0;
 	}
+	case ADM_V1_CMDRSP_COPP_OPEN:
 	case ADM_CMDRSP_DEVICE_OPEN_V5: {
 		struct adm_cmd_rsp_device_open_v5 {
 			u32 status;
@@ -323,6 +348,36 @@ static struct q6copp *q6adm_find_matching_copp(struct q6adm *adm,
 	return ret;
 }
 
+static int q6adm_v1_copp_open(struct q6adm *adm, struct q6copp *copp,
+			      int port_id, int path, int channel_mode, int rate)
+{
+	int afe_port = q6afe_get_port_id(port_id);
+	struct q6adm_v1_cmd_copp_open *open;
+	struct apr_pkt *pkt;
+	int pkt_size = APR_HDR_SIZE + sizeof(*open);
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	open = p + APR_HDR_SIZE;
+	pkt->hdr.hdr_field = APR_SEQ_CMD_HDR_FIELD;
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.src_port = afe_port;
+	pkt->hdr.dest_port = afe_port;
+	pkt->hdr.token = port_id << 16 | copp->copp_idx;
+	pkt->hdr.opcode = ADM_V1_CMD_COPP_OPEN;
+	open->mode_of_operation = path;
+	open->endpoint_id_1 = afe_port;
+	open->endpoint_id_2 = ADM_V1_NO_ENDPOINT;
+	open->topology_id = ADM_V1_DEFAULT_COPP_TOPOLOGY;
+	open->channel_config = channel_mode & 0x00FF;
+	open->sample_rate = rate;
+
+	return q6adm_apr_send_copp_pkt(adm, copp, pkt, ADM_V1_CMDRSP_COPP_OPEN);
+}
+
 static int q6adm_device_open(struct q6adm *adm, struct q6copp *copp,
 			     int port_id, int path, int topology,
 			     int channel_mode, int bit_width, int rate)
@@ -331,6 +386,10 @@ static int q6adm_device_open(struct q6adm *adm, struct q6copp *copp,
 	int afe_port = q6afe_get_port_id(port_id);
 	struct apr_pkt *pkt;
 	int ret, pkt_size = APR_HDR_SIZE + sizeof(*open);
+
+	if (adm->v1)
+		return q6adm_v1_copp_open(adm, copp, port_id, path,
+					  channel_mode, rate);
 
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!p)
@@ -468,6 +527,9 @@ int q6adm_matrix_map(struct device *dev, int path,
 	int pkt_size = (APR_HDR_SIZE + sizeof(*route) +  sizeof(*node) +
 		    (sizeof(uint32_t) * payload_map.num_copps));
 
+	if (adm->v1 && payload_map.num_copps > ADM_V1_MAX_COPPS)
+		return -EINVAL;
+
 	void *matrix_map __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!matrix_map)
 		return -ENOMEM;
@@ -482,7 +544,9 @@ int q6adm_matrix_map(struct device *dev, int path,
 					   APR_PKT_VER);
 	pkt->hdr.pkt_size = pkt_size;
 	pkt->hdr.token = 0;
-	pkt->hdr.opcode = ADM_CMD_MATRIX_MAP_ROUTINGS_V5;
+	/* The first version has the same layout */
+	pkt->hdr.opcode = adm->v1 ? ADM_V1_CMD_MATRIX_MAP_ROUTINGS :
+				    ADM_CMD_MATRIX_MAP_ROUTINGS_V5;
 	route->num_sessions = 1;
 
 	switch (path) {
@@ -515,6 +579,8 @@ int q6adm_matrix_map(struct device *dev, int path,
 			return -EINVAL;
 
 		copps_list[i] = copp->id;
+		if (adm->v1 && !i)
+			pkt->hdr.dest_port = copp->id;
 		kref_put(&copp->refcount, q6adm_free_copp);
 	}
 
@@ -577,6 +643,7 @@ static int q6adm_probe(struct apr_device *adev)
 	adm->apr = adev;
 	dev_set_drvdata(dev, adm);
 	adm->dev = dev;
+	adm->v1 = of_device_is_compatible(dev->of_node, "qcom,apq8064-q6adm");
 	q6core_get_svc_api_info(adev->svc_id, &adm->ainfo);
 	mutex_init(&adm->lock);
 	init_waitqueue_head(&adm->matrix_map_wait);
@@ -590,6 +657,7 @@ static int q6adm_probe(struct apr_device *adev)
 #ifdef CONFIG_OF
 static const struct of_device_id q6adm_device_id[]  = {
 	{ .compatible = "qcom,q6adm" },
+	{ .compatible = "qcom,apq8064-q6adm" },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6adm_device_id);
