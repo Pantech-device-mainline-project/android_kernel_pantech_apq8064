@@ -23,13 +23,14 @@
 		vddio-supply = <&pm8921_l21>;
 
 		reset-gpios = <&pm8921_gpio 42 GPIO_ACTIVE_LOW>;
+		touch-reset-gpios = <&tlmm_pinmux 43 GPIO_ACTIVE_LOW>;
 		/* The early boards use gpio14; the vendor kernel drives both */
 		vci-gpios = <&tlmm_pinmux 28 GPIO_ACTIVE_HIGH>,
 			    <&tlmm_pinmux 14 GPIO_ACTIVE_HIGH>;
 		backlight-ctl-gpios = <&pm8921_gpio 26 GPIO_ACTIVE_HIGH>;
 		backlight-enable-gpios = <&pm8921_gpio 14 GPIO_ACTIVE_HIGH>;
 
-		pinctrl-0 = <&panel_pmic_default &panel_vci_default>;
+		pinctrl-0 = <&panel_pmic_default &panel_vci_default &touch_reset_default>;
 		pinctrl-names = "default";
 
 		port {
@@ -100,6 +101,13 @@
 		function = "mdp_vsync";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	touch_reset_default: touch-reset-default-state {
+		pins = "gpio43";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 
 	panel_vci_default: panel-vci-default-state {
