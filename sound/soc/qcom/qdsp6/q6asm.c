@@ -57,6 +57,23 @@
 #define ASM_DATA_CMD_REMOVE_TRAILING_SILENCE	0x00010D68
 
 
+/* The first version of the commands, up to the Hexagon v4 */
+#define ASM_V1_STREAM_CMD_OPEN_WRITE		0x00010BCA
+#define ASM_V1_STREAM_CMD_OPEN_READ		0x00010BCB
+#define ASM_V1_SESSION_CMD_RUN			0x00010BD2
+#define ASM_V1_DATA_CMD_WRITE			0x00010BD9
+#define ASM_V1_DATA_CMD_READ			0x00010BDA
+#define ASM_V1_DATA_CMD_MEDIA_FMT_UPDATE	0x00010BDC
+#define ASM_V1_DATA_EVENT_WRITE_DONE		0x00010BDF
+#define ASM_V1_DATA_EVENT_READ_DONE		0x00010BE0
+#define ASM_V1_DEFAULT_POPP_TOPOLOGY		0x00010BE4
+#define ASM_V1_PARAM_ID_ENCDEC_CFG_BLK		0x00010C2C
+#define ASM_V1_SESSION_CMD_MEMORY_MAP		0x00010C32
+#define ASM_V1_SESSION_CMD_MEMORY_UNMAP		0x00010C33
+#define ASM_V1_MEDIA_FMT_MULTI_CHANNEL_PCM	0x00010C66
+#define ASM_V1_STREAM_PRIORITY_HIGH		2
+#define ASM_V1_WRITE_FLAGS_MASK			0x800000FF
+
 #define ASM_LEGACY_STREAM_SESSION	0
 /* Bit shift for the stream_perf_mode subfield. */
 #define ASM_SHIFT_STREAM_PERF_MODE_FLAG_IN_OPEN_READ              29
@@ -239,6 +256,73 @@ struct asm_session_cmd_run_v2 {
 	u32 time_msw;
 } __packed;
 
+struct asm_v1_cmd_memory_map {
+	u32 buf_addr;
+	u32 buf_size;
+	u16 mempool_id;
+	u16 reserved;
+} __packed;
+
+struct asm_v1_stream_cmd_open_write {
+	u32 mode_flags;
+	u16 sink_endpoint;
+	u16 stream_handle;
+	u32 postprocopo_id;
+	u32 format;
+} __packed;
+
+struct asm_v1_stream_cmd_open_read {
+	u32 mode_flags;
+	u32 src_endpoint;
+	u32 preprocopo_id;
+	u32 format;
+} __packed;
+
+struct asm_v1_multi_channel_pcm_fmt_blk {
+	u16 num_channels;
+	u16 bits_per_sample;
+	u32 sample_rate;
+	u16 is_signed;
+	u16 is_interleaved;
+	u8 channel_mapping[PCM_MAX_NUM_CHANNEL];
+} __packed;
+
+struct asm_v1_data_cmd_media_fmt_update {
+	u32 format;
+	u32 cfg_size;
+	struct asm_v1_multi_channel_pcm_fmt_blk pcm;
+} __packed;
+
+struct asm_v1_stream_cmd_set_enc_cfg {
+	u32 param_id;
+	u32 param_size;
+	u32 frames_per_buf;
+	u32 format;
+	u32 cfg_size;
+	struct asm_v1_multi_channel_pcm_fmt_blk pcm;
+} __packed;
+
+struct asm_v1_session_cmd_run {
+	u32 flags;
+	u32 time_msw;
+	u32 time_lsw;
+} __packed;
+
+struct asm_v1_data_cmd_write {
+	u32 buf_addr;
+	u32 avail_bytes;
+	u32 uid;
+	u32 timestamp_msw;
+	u32 timestamp_lsw;
+	u32 flags;
+} __packed;
+
+struct asm_v1_data_cmd_read {
+	u32 buf_addr;
+	u32 buf_size;
+	u32 uid;
+} __packed;
+
 struct audio_buffer {
 	phys_addr_t phys;
 	uint32_t size;		/* size of buffer */
@@ -259,6 +343,7 @@ struct q6asm {
 	wait_queue_head_t mem_wait;
 	spinlock_t slock;
 	struct audio_client *session[MAX_SESSIONS + 1];
+	bool v1;
 };
 
 struct audio_client {
@@ -328,6 +413,29 @@ err:
 	return rc;
 }
 
+static int q6asm_v1_memory_cmd(struct audio_client *ac, int dir, u32 opcode,
+			       const void *data, size_t size)
+{
+	int pkt_size = APR_HDR_SIZE + size;
+	struct apr_pkt *pkt;
+	int rc;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	pkt->hdr.hdr_field = APR_SEQ_CMD_HDR_FIELD;
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.token = (ac->session << 8) | dir;
+	pkt->hdr.opcode = opcode;
+	memcpy(p + APR_HDR_SIZE, data, size);
+
+	rc = q6asm_apr_send_session_pkt(ac->q6asm, ac, pkt, 0);
+
+	return rc < 0 ? rc : 0;
+}
+
 static int __q6asm_memory_unmap(struct audio_client *ac,
 				phys_addr_t buf_add, int dir)
 {
@@ -339,6 +447,16 @@ static int __q6asm_memory_unmap(struct audio_client *ac,
 	if (ac->port[dir].mem_map_handle == 0) {
 		dev_err(ac->dev, "invalid mem handle\n");
 		return -EINVAL;
+	}
+
+	if (a->v1) {
+		u32 addr = buf_add;
+
+		rc = q6asm_v1_memory_cmd(ac, dir, ASM_V1_SESSION_CMD_MEMORY_UNMAP,
+					 &addr, sizeof(addr));
+		if (!rc)
+			ac->port[dir].mem_map_handle = 0;
+		return rc;
 	}
 
 	pkt_size = APR_HDR_SIZE + sizeof(*mem_unmap);
@@ -402,7 +520,7 @@ int q6asm_unmap_memory_regions(unsigned int dir, struct audio_client *ac)
 
 	cnt = port->num_periods - 1;
 	if (cnt >= 0) {
-		rc = __q6asm_memory_unmap(ac, port->buf[dir].phys, dir);
+		rc = __q6asm_memory_unmap(ac, port->buf[0].phys, dir);
 		if (rc < 0) {
 			dev_err(ac->dev, "%s: Memory_unmap_regions failed %d\n",
 				__func__, rc);
@@ -441,6 +559,21 @@ static int __q6asm_memory_map_regions(struct audio_client *ac, int dir,
 
 	/* DSP expects size should be aligned to 4K */
 	buf_sz = ALIGN(buf_sz, 4096);
+
+	if (a->v1) {
+		struct asm_v1_cmd_memory_map map = {
+			.buf_addr = ac->port[dir].buf[0].phys,
+			.buf_size = ALIGN(period_sz * periods, 4096),
+		};
+		int rc;
+
+		rc = q6asm_v1_memory_cmd(ac, dir, ASM_V1_SESSION_CMD_MEMORY_MAP,
+					 &map, sizeof(map));
+		/* There are no handles, the DSP takes the addresses */
+		if (!rc)
+			ac->port[dir].mem_map_handle = 1;
+		return rc;
+	}
 
 	pkt_size = APR_HDR_SIZE + sizeof(*cmd) +
 		   (sizeof(*mregions) * num_regions);
@@ -629,6 +762,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 			client_event = ASM_CLIENT_EVENT_CMD_FLUSH_DONE;
 			break;
 		case ASM_SESSION_CMD_RUN_V2:
+		case ASM_V1_SESSION_CMD_RUN:
 			client_event = ASM_CLIENT_EVENT_CMD_RUN_DONE;
 			break;
 		case ASM_STREAM_CMD_CLOSE:
@@ -642,6 +776,9 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 		case ASM_STREAM_CMD_OPEN_READWRITE_V2:
 		case ASM_STREAM_CMD_SET_ENCDEC_PARAM:
 		case ASM_DATA_CMD_MEDIA_FMT_UPDATE_V2:
+		case ASM_V1_STREAM_CMD_OPEN_WRITE:
+		case ASM_V1_STREAM_CMD_OPEN_READ:
+		case ASM_V1_DATA_CMD_MEDIA_FMT_UPDATE:
 		case ASM_DATA_CMD_REMOVE_INITIAL_SILENCE:
 		case ASM_DATA_CMD_REMOVE_TRAILING_SILENCE:
 			if (result->status != 0) {
@@ -657,6 +794,8 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 		case ASM_DATA_CMD_EOS:
 		case ASM_DATA_CMD_READ_V2:
 		case ASM_DATA_CMD_WRITE_V2:
+		case ASM_V1_DATA_CMD_READ:
+		case ASM_V1_DATA_CMD_WRITE:
 			/* response as result of close stream */
 			goto done;
 		default:
@@ -675,6 +814,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 		ret = 0;
 		goto done;
 
+	case ASM_V1_DATA_EVENT_WRITE_DONE:
 	case ASM_DATA_EVENT_WRITE_DONE_V2:
 		client_event = ASM_CLIENT_EVENT_DATA_WRITE_DONE;
 		if (ac->io_mode & ASM_SYNC_IO_MODE) {
@@ -693,7 +833,8 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 			phys = port->buf[token].phys;
 
 			if (lower_32_bits(phys) != result->opcode ||
-			    upper_32_bits(phys) != result->status) {
+			    (!q6asm->v1 &&
+			     upper_32_bits(phys) != result->status)) {
 				dev_err(ac->dev, "Expected addr %pa\n",
 					&port->buf[token].phys);
 				ret = -EINVAL;
@@ -702,6 +843,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 			atomic_set(&port->hw_ptr, token + 1);
 		}
 		break;
+	case ASM_V1_DATA_EVENT_READ_DONE:
 	case ASM_DATA_EVENT_READ_DONE_V2:
 		client_event = ASM_CLIENT_EVENT_DATA_READ_DONE;
 		if (ac->io_mode & ASM_SYNC_IO_MODE) {
@@ -718,7 +860,8 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 			phys = port->buf[hdr->token].phys;
 			atomic_set(&port->hw_ptr, hdr->token + 1);
 
-			if (upper_32_bits(phys) != done->buf_addr_msw ||
+			if ((!q6asm->v1 &&
+			     upper_32_bits(phys) != done->buf_addr_msw) ||
 			    lower_32_bits(phys) != done->buf_addr_lsw) {
 				dev_err(ac->dev, "Expected addr %pa %08x-%08x\n",
 					&port->buf[hdr->token].phys,
@@ -777,6 +920,8 @@ static int q6asm_srvc_callback(struct apr_device *adev,
 		switch (result->opcode) {
 		case ASM_CMD_SHARED_MEM_MAP_REGIONS:
 		case ASM_CMD_SHARED_MEM_UNMAP_REGIONS:
+		case ASM_V1_SESSION_CMD_MEMORY_MAP:
+		case ASM_V1_SESSION_CMD_MEMORY_UNMAP:
 			ac->result = *result;
 			wake_up(&a->mem_wait);
 			break;
@@ -912,6 +1057,109 @@ err:
 	return rc;
 }
 
+static int q6asm_v1_cmd_sync(struct audio_client *ac, uint32_t stream_id,
+			     u32 opcode, const void *data, size_t size)
+{
+	int pkt_size = APR_HDR_SIZE + size;
+	struct apr_pkt *pkt;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, true, stream_id);
+	pkt->hdr.opcode = opcode;
+	memcpy(p + APR_HDR_SIZE, data, size);
+
+	return q6asm_ac_send_cmd_sync(ac, pkt);
+}
+
+static int q6asm_v1_cmd_nowait(struct audio_client *ac, uint32_t stream_id,
+			       u32 opcode, u32 token, const void *data,
+			       size_t size)
+{
+	int rc, pkt_size = APR_HDR_SIZE + size;
+	struct apr_pkt *pkt;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_ATOMIC);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, false, stream_id);
+	pkt->hdr.token = token;
+	pkt->hdr.opcode = opcode;
+	memcpy(p + APR_HDR_SIZE, data, size);
+
+	rc = apr_send_pkt(ac->adev, pkt);
+
+	return rc == pkt_size ? 0 : rc;
+}
+
+static int q6asm_v1_open_write(struct audio_client *ac, uint32_t stream_id,
+			       uint32_t format, uint16_t bits_per_sample)
+{
+	struct asm_v1_stream_cmd_open_write open = {
+		.mode_flags = ASM_V1_STREAM_PRIORITY_HIGH,
+		.sink_endpoint = ASM_END_POINT_DEVICE_MATRIX,
+		.postprocopo_id = ASM_V1_DEFAULT_POPP_TOPOLOGY,
+		.format = ASM_V1_MEDIA_FMT_MULTI_CHANNEL_PCM,
+	};
+	int rc;
+
+	if (format != FORMAT_LINEAR_PCM || bits_per_sample != 16) {
+		dev_err(ac->dev, "Invalid format 0x%x with %d bits\n", format,
+			bits_per_sample);
+		return -EINVAL;
+	}
+
+	rc = q6asm_v1_cmd_sync(ac, stream_id, ASM_V1_STREAM_CMD_OPEN_WRITE,
+			       &open, sizeof(open));
+	if (!rc)
+		ac->io_mode |= ASM_TUN_WRITE_IO_MODE;
+
+	return rc;
+}
+
+static int q6asm_v1_open_read(struct audio_client *ac, uint32_t stream_id,
+			      uint32_t format, uint16_t bits_per_sample)
+{
+	struct asm_v1_stream_cmd_open_read open = {
+		.mode_flags = ASM_V1_STREAM_PRIORITY_HIGH,
+		.src_endpoint = ASM_END_POINT_DEVICE_MATRIX,
+		.preprocopo_id = ASM_V1_DEFAULT_POPP_TOPOLOGY,
+		.format = ASM_V1_MEDIA_FMT_MULTI_CHANNEL_PCM,
+	};
+
+	if (format != FORMAT_LINEAR_PCM || bits_per_sample != 16) {
+		dev_err(ac->dev, "Invalid format 0x%x with %d bits\n", format,
+			bits_per_sample);
+		return -EINVAL;
+	}
+
+	return q6asm_v1_cmd_sync(ac, stream_id, ASM_V1_STREAM_CMD_OPEN_READ,
+				 &open, sizeof(open));
+}
+
+static int q6asm_v1_fill_pcm(struct asm_v1_multi_channel_pcm_fmt_blk *pcm,
+			     uint32_t rate, uint32_t channels,
+			     const u8 *channel_map)
+{
+	pcm->num_channels = channels;
+	pcm->bits_per_sample = 16;
+	pcm->sample_rate = rate;
+	pcm->is_signed = 1;
+	pcm->is_interleaved = 1;
+
+	if (!channel_map)
+		return q6dsp_map_channels(pcm->channel_mapping, channels);
+
+	memcpy(pcm->channel_mapping, channel_map, PCM_MAX_NUM_CHANNEL);
+
+	return 0;
+}
+
 /**
  * q6asm_open_write() - Open audio client for writing
  * @ac: audio client pointer
@@ -930,6 +1178,9 @@ int q6asm_open_write(struct audio_client *ac, uint32_t stream_id,
 	struct asm_stream_cmd_open_write_v3 *open;
 	struct apr_pkt *pkt;
 	int rc, pkt_size = APR_HDR_SIZE + sizeof(*open);
+
+	if (ac->q6asm->v1)
+		return q6asm_v1_open_write(ac, stream_id, format, bits_per_sample);
 
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!p)
@@ -1008,6 +1259,21 @@ static int __q6asm_run(struct audio_client *ac, uint32_t stream_id,
 	struct asm_session_cmd_run_v2 *run;
 	struct apr_pkt *pkt;
 	int rc, pkt_size = APR_HDR_SIZE + sizeof(*run);
+
+	if (ac->q6asm->v1) {
+		struct asm_v1_session_cmd_run cmd = {
+			.flags = flags,
+			.time_msw = msw_ts,
+			.time_lsw = lsw_ts,
+		};
+
+		if (wait)
+			return q6asm_v1_cmd_sync(ac, stream_id,
+						 ASM_V1_SESSION_CMD_RUN,
+						 &cmd, sizeof(cmd));
+		return q6asm_v1_cmd_nowait(ac, stream_id, ASM_V1_SESSION_CMD_RUN,
+					   ac->session, &cmd, sizeof(cmd));
+	}
 
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_ATOMIC);
 	if (!p)
@@ -1091,6 +1357,20 @@ int q6asm_media_format_block_multi_ch_pcm(struct audio_client *ac,
 	struct apr_pkt *pkt;
 	u8 *channel_mapping;
 	int pkt_size = APR_HDR_SIZE + sizeof(*fmt);
+
+	if (ac->q6asm->v1) {
+		struct asm_v1_data_cmd_media_fmt_update cmd = {
+			.format = ASM_V1_MEDIA_FMT_MULTI_CHANNEL_PCM,
+			.cfg_size = sizeof(cmd.pcm),
+		};
+
+		if (q6asm_v1_fill_pcm(&cmd.pcm, rate, channels, channel_map))
+			return -EINVAL;
+
+		return q6asm_v1_cmd_sync(ac, stream_id,
+					 ASM_V1_DATA_CMD_MEDIA_FMT_UPDATE,
+					 &cmd, sizeof(cmd));
+	}
 
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!p)
@@ -1361,6 +1641,24 @@ int q6asm_enc_cfg_blk_pcm_format_support(struct audio_client *ac,
 	u32 frames_per_buf = 0;
 	int pkt_size = APR_HDR_SIZE + sizeof(*enc_cfg);
 
+	if (ac->q6asm->v1) {
+		struct asm_v1_stream_cmd_set_enc_cfg cmd = {
+			.param_id = ASM_V1_PARAM_ID_ENCDEC_CFG_BLK,
+			.param_size = sizeof(cmd) -
+				      offsetof(typeof(cmd), frames_per_buf),
+			.frames_per_buf = 1,
+			.format = ASM_V1_MEDIA_FMT_MULTI_CHANNEL_PCM,
+			.cfg_size = sizeof(cmd.pcm),
+		};
+
+		if (q6asm_v1_fill_pcm(&cmd.pcm, rate, channels, NULL))
+			return -EINVAL;
+
+		return q6asm_v1_cmd_sync(ac, stream_id,
+					 ASM_STREAM_CMD_SET_ENCDEC_PARAM,
+					 &cmd, sizeof(cmd));
+	}
+
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!p)
 		return -ENOMEM;
@@ -1433,6 +1731,18 @@ int q6asm_read(struct audio_client *ac, uint32_t stream_id)
 	if (port->dsp_buf >= port->num_periods)
 		port->dsp_buf = 0;
 
+	if (ac->q6asm->v1) {
+		struct asm_v1_data_cmd_read cmd = {
+			.buf_addr = ab->phys,
+			.buf_size = ab->size,
+			.uid = pkt->hdr.token,
+		};
+
+		spin_unlock_irqrestore(&ac->lock, flags);
+		return q6asm_v1_cmd_nowait(ac, stream_id, ASM_V1_DATA_CMD_READ,
+					   cmd.uid, &cmd, sizeof(cmd));
+	}
+
 	spin_unlock_irqrestore(&ac->lock, flags);
 	rc = apr_send_pkt(ac->adev, pkt);
 	if (rc == pkt_size)
@@ -1450,6 +1760,9 @@ static int __q6asm_open_read(struct audio_client *ac, uint32_t stream_id,
 	struct asm_stream_cmd_open_read_v3 *open;
 	struct apr_pkt *pkt;
 	int pkt_size = APR_HDR_SIZE + sizeof(*open);
+
+	if (ac->q6asm->v1)
+		return q6asm_v1_open_read(ac, stream_id, format, bits_per_sample);
 
 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
 	if (!p)
@@ -1552,6 +1865,22 @@ int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
 	if (port->dsp_buf >= port->num_periods)
 		port->dsp_buf = 0;
 
+	if (ac->q6asm->v1) {
+		struct asm_v1_data_cmd_write cmd = {
+			.buf_addr = ab->phys,
+			.avail_bytes = len,
+			.uid = write->seq_id,
+			.timestamp_msw = msw_ts,
+			.timestamp_lsw = lsw_ts,
+			.flags = wflags & ASM_V1_WRITE_FLAGS_MASK,
+		};
+		u32 token = pkt->hdr.token;
+
+		spin_unlock_irqrestore(&ac->lock, flags);
+		return q6asm_v1_cmd_nowait(ac, stream_id, ASM_V1_DATA_CMD_WRITE,
+					   token, &cmd, sizeof(cmd));
+	}
+
 	spin_unlock_irqrestore(&ac->lock, flags);
 	rc = apr_send_pkt(ac->adev, pkt);
 	if (rc == pkt_size)
@@ -1585,7 +1914,8 @@ static int __q6asm_cmd(struct audio_client *ac, uint32_t stream_id, int cmd,
 		pkt.hdr.opcode = ASM_SESSION_CMD_PAUSE;
 		break;
 	case CMD_SUSPEND:
-		pkt.hdr.opcode = ASM_SESSION_CMD_SUSPEND;
+		pkt.hdr.opcode = ac->q6asm->v1 ? ASM_SESSION_CMD_PAUSE :
+						 ASM_SESSION_CMD_SUSPEND;
 		break;
 	case CMD_FLUSH:
 		pkt.hdr.opcode = ASM_STREAM_CMD_FLUSH;
@@ -1660,6 +1990,7 @@ static int q6asm_probe(struct apr_device *adev)
 
 	q6asm->dev = dev;
 	q6asm->adev = adev;
+	q6asm->v1 = of_device_is_compatible(dev->of_node, "qcom,apq8064-q6asm");
 	init_waitqueue_head(&q6asm->mem_wait);
 	spin_lock_init(&q6asm->slock);
 	dev_set_drvdata(dev, q6asm);
@@ -1670,6 +2001,7 @@ static int q6asm_probe(struct apr_device *adev)
 #ifdef CONFIG_OF
 static const struct of_device_id q6asm_device_id[]  = {
 	{ .compatible = "qcom,q6asm" },
+	{ .compatible = "qcom,apq8064-q6asm" },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6asm_device_id);
