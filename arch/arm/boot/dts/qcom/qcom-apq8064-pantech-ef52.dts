@@ -166,7 +166,7 @@
 			no-map;
 		};
 
-		tz@8fe00000 {
+		dsps_mem: dsps@8fe00000 {
 			reg = <0x8fe00000 0x100000>;
 			no-map;
 		};
@@ -789,6 +789,13 @@
 	firmware-name = "image/q6.mdt";
 	memory-region = <&lpass_mem>;
 	vdd-supply = <&pm8921_l26>;
+
+	status = "okay";
+};
+
+&dsps {
+	firmware-name = "image/dsps.mdt";
+	memory-region = <&dsps_mem>;
 
 	status = "okay";
 };
