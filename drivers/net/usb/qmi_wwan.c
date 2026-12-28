@@ -59,11 +59,41 @@ enum qmi_wwan_flags {
 	QMI_WWAN_FLAG_RAWIP = 1 << 0,
 	QMI_WWAN_FLAG_MUX = 1 << 1,
 	QMI_WWAN_FLAG_PASS_THROUGH = 1 << 2,
+	QMI_WWAN_FLAG_QOS = 1 << 3,
 };
 
 enum qmi_wwan_quirks {
 	QMI_WWAN_QUIRK_DTR = 1 << 0,	/* needs "set DTR" request */
 };
+
+#ifdef CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT
+/*
+ * The private ioctls of the rmnet drivers of the vendor kernels
+ * (msm_rmnet.h), which the network manager of the vendor user space
+ * (netmgrd) sets a link up with.
+ */
+#define RMNET_MODE_LLP_IP		0x02
+#define RMNET_MODE_QOS			0x04
+
+#define RMNET_IOCTL_SET_LLP_ETHERNET	0x89f1
+#define RMNET_IOCTL_SET_LLP_IP		0x89f2
+#define RMNET_IOCTL_GET_LLP		0x89f3
+#define RMNET_IOCTL_SET_QOS_ENABLE	0x89f4
+#define RMNET_IOCTL_SET_QOS_DISABLE	0x89f5
+#define RMNET_IOCTL_GET_QOS		0x89f6
+#define RMNET_IOCTL_GET_OPMODE		0x89f7
+#define RMNET_IOCTL_OPEN		0x89f8
+#define RMNET_IOCTL_CLOSE		0x89f9
+#define RMNET_IOCTL_FLOW_ENABLE		0x89fa
+#define RMNET_IOCTL_FLOW_DISABLE	0x89fb
+
+/* What the modem takes the QoS flow of a packet from */
+struct qmi_wwan_qos_hdr {
+	u8 version;
+	u8 flags;
+	__le32 flow_id;
+} __packed;
+#endif
 
 struct qmimux_hdr {
 	u8 pad;
@@ -337,6 +367,37 @@ static ssize_t raw_ip_show(struct device *d, struct device_attribute *attr, char
 	return sprintf(buf, "%c\n", info->flags & QMI_WWAN_FLAG_RAWIP ? 'Y' : 'N');
 }
 
+static int qmi_wwan_set_raw_ip(struct usbnet *dev, bool enable)
+{
+	struct qmi_wwan_state *info = (void *)&dev->data;
+	int ret;
+
+	ASSERT_RTNL();
+
+	/* we don't want to modify a running netdev */
+	if (netif_running(dev->net)) {
+		netdev_err(dev->net, "Cannot change a running device\n");
+		return -EBUSY;
+	}
+
+	/* let other drivers deny the change */
+	ret = call_netdevice_notifiers(NETDEV_PRE_TYPE_CHANGE, dev->net);
+	ret = notifier_to_errno(ret);
+	if (ret) {
+		netdev_err(dev->net, "Type change was refused\n");
+		return ret;
+	}
+
+	if (enable)
+		info->flags |= QMI_WWAN_FLAG_RAWIP;
+	else
+		info->flags &= ~QMI_WWAN_FLAG_RAWIP;
+	qmi_wwan_netdev_setup(dev->net);
+	call_netdevice_notifiers(NETDEV_POST_TYPE_CHANGE, dev->net);
+
+	return 0;
+}
+
 static ssize_t raw_ip_store(struct device *d,  struct device_attribute *attr, const char *buf, size_t len)
 {
 	struct usbnet *dev = netdev_priv(to_net_dev(d));
@@ -361,31 +422,9 @@ static ssize_t raw_ip_store(struct device *d,  struct device_attribute *attr, co
 	if (!rtnl_trylock())
 		return restart_syscall();
 
-	/* we don't want to modify a running netdev */
-	if (netif_running(dev->net)) {
-		netdev_err(dev->net, "Cannot change a running device\n");
-		ret = -EBUSY;
-		goto err;
-	}
-
-	/* let other drivers deny the change */
-	ret = call_netdevice_notifiers(NETDEV_PRE_TYPE_CHANGE, dev->net);
-	ret = notifier_to_errno(ret);
-	if (ret) {
-		netdev_err(dev->net, "Type change was refused\n");
-		goto err;
-	}
-
-	if (enable)
-		info->flags |= QMI_WWAN_FLAG_RAWIP;
-	else
-		info->flags &= ~QMI_WWAN_FLAG_RAWIP;
-	qmi_wwan_netdev_setup(dev->net);
-	call_netdevice_notifiers(NETDEV_POST_TYPE_CHANGE, dev->net);
-	ret = len;
-err:
+	ret = qmi_wwan_set_raw_ip(dev, enable);
 	rtnl_unlock();
-	return ret;
+	return ret ?: len;
 }
 
 static ssize_t add_mux_show(struct device *d, struct device_attribute *attr, char *buf)
@@ -638,6 +677,75 @@ static int qmi_wwan_mac_addr(struct net_device *dev, void *p)
 	return 0;
 }
 
+#ifdef CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT
+static int qmi_wwan_siocdevprivate(struct net_device *net, struct ifreq *ifr,
+				   void __user *data, int cmd)
+{
+	struct usbnet *dev = netdev_priv(net);
+	struct qmi_wwan_state *info = (void *)&dev->data;
+	unsigned long mode = RMNET_MODE_LLP_IP;
+
+	if (info->flags & QMI_WWAN_FLAG_QOS)
+		mode |= RMNET_MODE_QOS;
+
+	switch (cmd) {
+	case RMNET_IOCTL_SET_LLP_IP:
+		/* The link starts with it */
+		return 0;
+	case RMNET_IOCTL_SET_LLP_ETHERNET:
+		return -EOPNOTSUPP;
+	case RMNET_IOCTL_GET_LLP:
+		ifr->ifr_data = (void __user *)RMNET_MODE_LLP_IP;
+		return 0;
+	case RMNET_IOCTL_SET_QOS_ENABLE:
+		info->flags |= QMI_WWAN_FLAG_QOS;
+		return 0;
+	case RMNET_IOCTL_SET_QOS_DISABLE:
+		info->flags &= ~QMI_WWAN_FLAG_QOS;
+		return 0;
+	case RMNET_IOCTL_GET_QOS:
+		ifr->ifr_data = (void __user *)(mode & RMNET_MODE_QOS);
+		return 0;
+	case RMNET_IOCTL_GET_OPMODE:
+		ifr->ifr_data = (void __user *)mode;
+		return 0;
+	case RMNET_IOCTL_OPEN:
+	case RMNET_IOCTL_CLOSE:
+		/* The link opens and closes with the interface */
+		return 0;
+	case RMNET_IOCTL_FLOW_ENABLE:
+	case RMNET_IOCTL_FLOW_DISABLE:
+		/* Flow control of the qdisc of the vendor kernel */
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+static struct sk_buff *qmi_wwan_tx_fixup(struct usbnet *dev,
+					 struct sk_buff *skb, gfp_t flags)
+{
+	struct qmi_wwan_state *info = (void *)&dev->data;
+	struct qmi_wwan_qos_hdr *qos;
+
+	if (!(info->flags & QMI_WWAN_FLAG_QOS))
+		return skb;
+
+	if (skb_cow_head(skb, sizeof(*qos))) {
+		dev_kfree_skb_any(skb);
+		return NULL;
+	}
+
+	/* As the vendor kernel: the flow is the mark of the packet */
+	qos = skb_push(skb, sizeof(*qos));
+	qos->version = 1;
+	qos->flags = 0;
+	qos->flow_id = cpu_to_le32(skb->mark);
+
+	return skb;
+}
+#endif
+
 static const struct net_device_ops qmi_wwan_netdev_ops = {
 	.ndo_open		= usbnet_open,
 	.ndo_stop		= usbnet_stop,
@@ -646,6 +754,9 @@ static const struct net_device_ops qmi_wwan_netdev_ops = {
 	.ndo_change_mtu		= usbnet_change_mtu,
 	.ndo_set_mac_address	= qmi_wwan_mac_addr,
 	.ndo_validate_addr	= eth_validate_addr,
+#ifdef CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT
+	.ndo_siocdevprivate	= qmi_wwan_siocdevprivate,
+#endif
 };
 
 /* using a counter to merge subdriver requests with our own into a
@@ -944,6 +1055,61 @@ static const struct driver_info	qmi_wwan_info_quirk_dtr = {
 	.rx_fixup       = qmi_wwan_rx_fixup,
 	.data           = QMI_WWAN_QUIRK_DTR,
 };
+
+#ifdef CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT
+static int qmi_wwan_bind_rmnet(struct usbnet *dev, struct usb_interface *intf)
+{
+	strscpy(dev->net->name, "rmnet_usb%d");
+
+	return qmi_wwan_bind(dev, intf);
+}
+
+/* Without FLAG_WWAN, which would name it wwan%d */
+static const struct driver_info	qmi_wwan_info_rmnet = {
+	.description	= "WWAN/QMI device",
+	.flags		= FLAG_NOMAXMTU | FLAG_SEND_ZLP,
+	.bind		= qmi_wwan_bind_rmnet,
+	.unbind		= qmi_wwan_unbind,
+	.manage_power	= qmi_wwan_manage_power,
+	.rx_fixup	= qmi_wwan_rx_fixup,
+	.tx_fixup	= qmi_wwan_tx_fixup,
+};
+
+/* The modems next to an APQ, by the first interface with an rmnet link */
+static const struct usb_device_id qmi_wwan_rmnet_ids[] = {
+	{ USB_DEVICE(0x05c6, 0x9034), .driver_info = 4 },
+	{ USB_DEVICE(0x05c6, 0x9048), .driver_info = 5 },
+	{ USB_DEVICE(0x05c6, 0x904c), .driver_info = 6 },
+	{ }
+};
+
+static int qmi_wwan_probe_rmnet(struct usb_interface *intf,
+				const struct usb_device_id *id,
+				unsigned int first)
+{
+	struct usb_device_id rmnet_id = *id;
+	struct usbnet *dev;
+	int ret;
+
+	/* The kernels of the vendor leave the port before them alone */
+	if (intf->cur_altsetting->desc.bInterfaceNumber < first)
+		return -ENODEV;
+
+	rmnet_id.driver_info = (unsigned long)&qmi_wwan_info_rmnet;
+	ret = usbnet_probe(intf, &rmnet_id);
+	if (ret)
+		return ret;
+
+	dev = usb_get_intfdata(intf);
+	rtnl_lock();
+	ret = qmi_wwan_set_raw_ip(dev, true);
+	rtnl_unlock();
+	if (ret)
+		netdev_err(dev->net, "no raw IP: %d\n", ret);
+
+	return 0;
+}
+#endif
 
 #define HUAWEI_VENDOR_ID	0x12D1
 
@@ -1540,6 +1706,13 @@ static int qmi_wwan_probe(struct usb_interface *intf,
 {
 	struct usb_device_id *id = (struct usb_device_id *)prod;
 	struct usb_interface_descriptor *desc = &intf->cur_altsetting->desc;
+#ifdef CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT
+	const struct usb_device_id *rmnet;
+
+	rmnet = usb_match_id(intf, qmi_wwan_rmnet_ids);
+	if (rmnet)
+		return qmi_wwan_probe_rmnet(intf, prod, rmnet->driver_info);
+#endif
 
 	/* Workaround to enable dynamic IDs.  This disables usbnet
 	 * blacklisting functionality.  Which, if required, can be

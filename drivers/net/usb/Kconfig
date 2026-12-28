@@ -549,6 +549,18 @@ config USB_NET_QMI_WWAN
 	  To compile this driver as a module, choose M here: the
 	  module will be called qmi_wwan.
 
+config USB_NET_QMI_WWAN_RMNET_COMPAT
+	bool "QMI WWAN devices as the rmnet_usb of the vendor kernels"
+	depends on USB_NET_QMI_WWAN
+	help
+	  Name the network devices of the modems next to an APQ SoC
+	  rmnet_usb0... as the vendor kernels do, and take the private ioctls
+	  of their rmnet driver (link protocol, QoS header, open and close).
+	  The network manager of the vendor user space (netmgrd) brings a data
+	  call up through these.
+
+	  Say N unless the user space is that of a vendor.
+
 config USB_HSO
 	tristate "Option USB High Speed Mobile Devices"
 	depends on USB && RFKILL && TTY
