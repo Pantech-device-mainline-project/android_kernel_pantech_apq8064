@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/interconnect/qcom,apq8064.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm APQ8064 Fabric Interconnect
+
+maintainers:
+  - hiru <rlawoehd187@naver.com>
+
+description:
+  The fabrics between the masters of the Qualcomm APQ8064 and its memory. Their
+  clocks belong to the RPM.
+
+properties:
+  compatible:
+    enum:
+      - qcom,apq8064-afab
+      - qcom,apq8064-mmfab
+
+  clocks:
+    minItems: 1
+    items:
+      - description: Clock of the fabric
+      - description: Clock of the memory
+
+  clock-names:
+    minItems: 1
+    items:
+      - const: bus
+      - const: mem
+
+  '#interconnect-cells':
+    const: 1
+
+required:
+  - compatible
+  - clocks
+  - clock-names
+  - '#interconnect-cells'
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,apq8064-afab
+    then:
+      properties:
+        clocks:
+          minItems: 2
+        clock-names:
+          minItems: 2
+    else:
+      properties:
+        clocks:
+          maxItems: 1
+        clock-names:
+          maxItems: 1
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/qcom,rpmcc.h>
+
+    interconnect-afab {
+        compatible = "qcom,apq8064-afab";
+        clocks = <&rpmcc RPM_APPS_FABRIC_CLK>, <&rpmcc RPM_EBI1_CLK>;
+        clock-names = "bus", "mem";
+        #interconnect-cells = <1>;
+    };
