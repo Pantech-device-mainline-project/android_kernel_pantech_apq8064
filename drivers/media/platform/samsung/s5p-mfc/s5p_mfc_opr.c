@@ -41,11 +41,12 @@ int s5p_mfc_alloc_priv_buf(struct s5p_mfc_dev *dev, unsigned int mem_ctx,
 
 	mfc_debug(3, "Allocating priv: %zu\n", b->size);
 
-	if (dev->mem_virt) {
+	/* What does not fit in the preallocated memory comes from the DMA API */
+	start = bits;
+	if (dev->mem_virt)
 		start = bitmap_find_next_zero_area(dev->mem_bitmap, bits, 0, count, align);
-		if (start >= bits)
-			goto no_mem;
 
+	if (start < bits) {
 		bitmap_set(dev->mem_bitmap, start, count);
 		offset = start << PAGE_SHIFT;
 		b->virt = dev->mem_virt + offset;
@@ -101,7 +102,8 @@ void s5p_mfc_release_priv_buf(struct s5p_mfc_dev *dev,
 		return;
 	}
 
-	if (dev->mem_virt) {
+	if (dev->mem_virt && b->virt >= dev->mem_virt &&
+	    b->virt < dev->mem_virt + dev->mem_size) {
 		unsigned int start = (b->dma - dev->mem_base) >> PAGE_SHIFT;
 		unsigned int count = b->size >> PAGE_SHIFT;
 
