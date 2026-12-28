@@ -253,6 +253,18 @@ config HP_ILO
 	  To compile this driver as a module, choose M here: the
 	  module will be called hpilo.
 
+config QCOM_DSPS_TIME
+	tristate "Time of the sensor processor of the Qualcomm MSM8960 family"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on HAS_IOMEM && OF
+	help
+	  The clock of the sensor processor (DSPS) of the MSM8960 and the
+	  APQ8064, as /dev/msm_dsps, for the sensor daemon of the vendor,
+	  which stamps the samples of the sensors with it.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called qcom-dsps-time.
+
 config QCOM_COINCELL
 	tristate "Qualcomm coincell charger support"
 	depends on MFD_SPMI_PMIC || COMPILE_TEST
