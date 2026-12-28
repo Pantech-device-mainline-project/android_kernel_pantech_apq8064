@@ -35,6 +35,8 @@ enum {
 	APQ8064_MMFAB_MAS_MDP_PORT0,
 	APQ8064_MMFAB_MAS_GRAPHICS_3D,
 	APQ8064_MMFAB_SLV_AFAB,
+	APQ8064_MMFAB_MAS_VIDEO_ENC,
+	APQ8064_MMFAB_MAS_VIDEO_DEC,
 };
 
 struct apq8064_icc_node {
@@ -93,6 +95,14 @@ static const struct apq8064_icc_node apq8064_mmfab_nodes[] = {
 	},
 	[MMFAB_SLV_AFAB] = {
 		"slv_afab", APQ8064_MMFAB_SLV_AFAB, APQ8064_AFAB_MAS_MMFAB
+	},
+	[MMFAB_MAS_VIDEO_ENC] = {
+		"mas_video_enc", APQ8064_MMFAB_MAS_VIDEO_ENC,
+		APQ8064_MMFAB_SLV_AFAB
+	},
+	[MMFAB_MAS_VIDEO_DEC] = {
+		"mas_video_dec", APQ8064_MMFAB_MAS_VIDEO_DEC,
+		APQ8064_MMFAB_SLV_AFAB
 	},
 };
 
