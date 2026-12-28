@@ -95,6 +95,12 @@ no_mem:
 void s5p_mfc_release_priv_buf(struct s5p_mfc_dev *dev,
 			      struct s5p_mfc_priv_buf *b)
 {
+	/* The allocation may have failed, the size is set nevertheless */
+	if (!b->virt) {
+		b->size = 0;
+		return;
+	}
+
 	if (dev->mem_virt) {
 		unsigned int start = (b->dma - dev->mem_base) >> PAGE_SHIFT;
 		unsigned int count = b->size >> PAGE_SHIFT;
