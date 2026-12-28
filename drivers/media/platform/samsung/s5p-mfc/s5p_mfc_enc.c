@@ -1442,11 +1442,49 @@ static int vidioc_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	return 0;
 }
 
+static void s5p_mfc_enc_max_size(struct s5p_mfc_dev *dev, u32 *width,
+				 u32 *height)
+{
+	*width = IS_MFCV12(dev) ? 3840 : 1920;
+	*height = IS_MFCV12(dev) ? 2160 : 1080;
+	if (dev->variant->enc_max_height)
+		*height = dev->variant->enc_max_height;
+}
+
+static int vidioc_enum_framesizes(struct file *file, void *priv,
+				  struct v4l2_frmsizeenum *fsize)
+{
+	struct s5p_mfc_dev *dev = video_drvdata(file);
+	unsigned int i;
+
+	if (fsize->index)
+		return -EINVAL;
+
+	for (i = 0; i < NUM_FORMATS; i++) {
+		if (formats[i].fourcc == fsize->pixel_format &&
+		    formats[i].type != MFC_FMT_DEC &&
+		    (dev->variant->version_bit & formats[i].versions))
+			break;
+	}
+	if (i == NUM_FORMATS)
+		return -EINVAL;
+
+	fsize->type = V4L2_FRMSIZE_TYPE_STEPWISE;
+	fsize->stepwise.min_width = 8;
+	fsize->stepwise.min_height = 4;
+	s5p_mfc_enc_max_size(dev, &fsize->stepwise.max_width,
+			     &fsize->stepwise.max_height);
+	fsize->stepwise.step_width = 2;
+	fsize->stepwise.step_height = 2;
+	return 0;
+}
+
 static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct s5p_mfc_dev *dev = video_drvdata(file);
 	const struct s5p_mfc_fmt *fmt;
 	struct v4l2_pix_format_mplane *pix_fmt_mp = &f->fmt.pix_mp;
+	u32 max_width, max_height;
 
 	if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		fmt = find_format(f, MFC_FMT_ENC);
@@ -1471,12 +1509,15 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 			mfc_err("Unsupported format by this MFC version.\n");
 			return -EINVAL;
 		}
-		if (IS_MFCV12(dev))
-			v4l_bound_align_image(&pix_fmt_mp->width, 8, 3840, 1, &pix_fmt_mp
-					->height, 4, 2160, 1, 0);
-		else
-			v4l_bound_align_image(&pix_fmt_mp->width, 8, 1920, 1, &pix_fmt_mp
-					->height, 4, 1080, 1, 0);
+		s5p_mfc_enc_max_size(dev, &max_width, &max_height);
+		v4l_bound_align_image(&pix_fmt_mp->width, 8, max_width, 1,
+				      &pix_fmt_mp->height, 4, max_height, 1, 0);
+		/* A portrait frame has no more macroblocks than a landscape one */
+		if (dev->variant->enc_max_mbs) {
+			max_height = dev->variant->enc_max_mbs /
+				     DIV_ROUND_UP(pix_fmt_mp->width, 16) * 16;
+			pix_fmt_mp->height = min(pix_fmt_mp->height, max_height);
+		}
 	} else {
 		mfc_err("invalid buf type\n");
 		return -EINVAL;
@@ -2451,6 +2492,7 @@ static const struct v4l2_ioctl_ops s5p_mfc_enc_ioctl_ops = {
 	.vidioc_querycap = vidioc_querycap,
 	.vidioc_enum_fmt_vid_cap = vidioc_enum_fmt_vid_cap,
 	.vidioc_enum_fmt_vid_out = vidioc_enum_fmt_vid_out,
+	.vidioc_enum_framesizes = vidioc_enum_framesizes,
 	.vidioc_g_fmt_vid_cap_mplane = vidioc_g_fmt,
 	.vidioc_g_fmt_vid_out_mplane = vidioc_g_fmt,
 	.vidioc_try_fmt_vid_cap_mplane = vidioc_try_fmt,

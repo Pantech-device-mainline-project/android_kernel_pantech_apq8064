@@ -1590,6 +1590,8 @@ static const struct s5p_mfc_variant mfc_drvdata_apq8064 = {
 	.has_qcom_axi	= true,
 	.clk_rate	= 200000000,
 	.peak_bw	= MBps_to_icc(2560),
+	.enc_max_height	= 1920,
+	.enc_max_mbs	= 1920 / 16 * 1088 / 16,
 };
 
 static const struct s5p_mfc_buf_size_v6 mfc_buf_size_v6 = {

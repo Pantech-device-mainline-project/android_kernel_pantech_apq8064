@@ -239,6 +239,8 @@ struct s5p_mfc_variant {
 	bool		has_qcom_axi;
 	unsigned long	clk_rate;
 	u32		peak_bw;
+	unsigned int	enc_max_height;
+	unsigned int	enc_max_mbs;
 };
 
 /**
