@@ -4629,10 +4629,20 @@ static int camss_read_version(struct camss *camss)
 	return 0;
 }
 
+/*
+ * Behind an ISPIF any CSID can feed any VFE, and there can be more of the
+ * former than of the latter.
+ */
+static int vfe_parent_id(struct camss *camss, int id)
+{
+	return camss->ispif && id >= camss->res->vfe_num ? 0 : id;
+}
+
 static int vfe_parent_dev_ops_get(struct camss *camss, int id)
 {
 	int ret = -EINVAL;
 
+	id = vfe_parent_id(camss, id);
 	if (id < camss->res->vfe_num) {
 		struct vfe_device *vfe = &camss->vfe[id];
 
@@ -4644,6 +4654,7 @@ static int vfe_parent_dev_ops_get(struct camss *camss, int id)
 
 static int vfe_parent_dev_ops_put(struct camss *camss, int id)
 {
+	id = vfe_parent_id(camss, id);
 	if (id < camss->res->vfe_num) {
 		struct vfe_device *vfe = &camss->vfe[id];
 
