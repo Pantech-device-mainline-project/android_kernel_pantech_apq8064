@@ -907,6 +907,28 @@
 			};
 		};
 
+		dsps: remoteproc@12000000 {
+			compatible = "qcom,apq8064-dsps-pil";
+			reg = <0x12000000 0x28000>,
+			      <0x12040000 0x4000>,
+			      <0x12800000 0x4000>;
+
+			interrupts-extended = <&intc GIC_SPI 213 IRQ_TYPE_EDGE_RISING>,
+					      <&dsps_smsm 6 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "wdog", "fatal";
+
+			status = "disabled";
+
+			smd-edge {
+				interrupts = <GIC_SPI 138 IRQ_TYPE_EDGE_RISING>;
+
+				qcom,ipc = <&sps_sic_non_secure 0x4080 0>;
+				qcom,smd-edge = <3>;
+
+				label = "dsps";
+			};
+		};
+
 		sps_sic_non_secure: interrupt-controller@12100000 {
 			compatible = "qcom,apq8064-sps-sic", "syscon";
 			reg = <0x12100000 0x10000>;
