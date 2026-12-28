@@ -188,6 +188,13 @@ static int dsi_pll_28nm_vco_prepare(struct clk_hw *hw)
 		return 0;
 
 	/*
+	 * The PLL takes the feedback divider only when it starts, and the boot
+	 * loader can have left it running at another rate
+	 */
+	writel(0, base + REG_DSI_28nm_8960_PHY_PLL_CTRL_0);
+	usleep_range(100, 200);
+
+	/*
 	 * before enabling the PLL, configure the bit clock divider since we
 	 * don't expose it as a clock to the outside world
 	 * 1: read back the byte clock divider that should already be set
