@@ -20,6 +20,13 @@
 				remote-endpoint = <&camera_rear_ep>;
 			};
 		};
+
+		port@1 {
+			csiphy1_ep: endpoint {
+				data-lanes = <0 1>;
+				remote-endpoint = <&camera_front_ep>;
+			};
+		};
 	};
 };
 
@@ -67,10 +74,44 @@
 				};
 			};
 		};
+
+		/* 2 megapixels */
+		camera@48 {
+			compatible = "aptina,as0260";
+			reg = <0x48>;
+			clocks = <&mmcc CAMCLK2_CLK>;
+			assigned-clocks = <&mmcc CAMCLK2_CLK>;
+			assigned-clock-rates = <24000000>;
+			pinctrl-0 = <&cam_mclk1_default>, <&cam_front_default>;
+			pinctrl-names = "default";
+			reset-gpios = <&pm8921_gpio 29 GPIO_ACTIVE_LOW>;
+			standby-gpios = <&tlmm_pinmux 13 GPIO_ACTIVE_HIGH>;
+			vdd-supply = <&pm8921_lvs2>;
+			vddi2c-supply = <&pm8921_lvs5>;
+			vddio-supply = <&pm8921_l17>;
+			vaa-supply = <&pm8921_l22>;
+			orientation = <0>;
+
+			port {
+				camera_front_ep: endpoint {
+					data-lanes = <1 2>;
+					remote-endpoint = <&csiphy1_ep>;
+				};
+			};
+		};
 	};
 };
 
 &pm8921_gpio {
+	cam_front_default: cam-front-default-state {
+		pins = "gpio29";
+		function = "normal";
+		output-low;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
 	cam_rear_default: cam-rear-default-state {
 		pins = "gpio17", "gpio28", "gpio31";
 		function = "normal";
@@ -91,6 +132,13 @@
 
 	cam_mclk0_default: cam-mclk0-default-state {
 		pins = "gpio5";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio2";
 		function = "cam_mclk";
 		drive-strength = <2>;
 		bias-disable;
