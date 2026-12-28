@@ -227,6 +227,7 @@ static void s5p_mfc_handle_frame_all_extracted(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_buf *dst_buf;
 	struct s5p_mfc_dev *dev = ctx->dev;
+	u32 last = V4L2_BUF_FLAG_LAST;
 
 	ctx->state = MFCINST_FINISHED;
 	ctx->sequence++;
@@ -247,7 +248,9 @@ static void s5p_mfc_handle_frame_all_extracted(struct s5p_mfc_ctx *ctx)
 			dst_buf->b->field = V4L2_FIELD_NONE;
 		else
 			dst_buf->b->field = V4L2_FIELD_INTERLACED;
-		dst_buf->b->flags |= V4L2_BUF_FLAG_LAST;
+		/* Nothing can be dequeued after the last one, there is only one */
+		dst_buf->b->flags |= last;
+		last = 0;
 
 		ctx->dec_dst_flag &= ~(1 << dst_buf->b->vb2_buf.index);
 		vb2_buffer_done(&dst_buf->b->vb2_buf, VB2_BUF_STATE_DONE);
