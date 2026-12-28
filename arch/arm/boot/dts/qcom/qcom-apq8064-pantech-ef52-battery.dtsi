@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the battery, the charger and the fuel gauge.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/power/summit,smb347-charger.h>
+
+/ {
+	battery: battery {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		precharge-current-microamp = <250000>;
+		charge-term-current-microamp = <50000>;
+		constant-charge-current-max-microamp = <1500000>;
+		constant-charge-voltage-max-microvolt = <4340000>;
+		operating-range-celsius = <(-7) 60>;
+		alert-celsius = <3 38>;
+	};
+
+	/* The thermistor of the battery, in mV of its 1.8 V supply */
+	battery_therm: battery-therm {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		#io-channel-cells = <0>;
+		io-channels = <&pm8921_xoadc 0x00 0x08>;
+		io-channel-names = "sensor-channel";
+		temperature-lookup-table =
+			<(-30000) 1642>, <(-20000) 1544>, <(-10000) 1414>, <0 1260>,
+			<5000 1179>, <10000 1097>, <15000 1016>, <20000 939>,
+			<25000 866>, <30000 798>, <35000 736>, <40000 681>,
+			<45000 631>, <50000 587>, <55000 548>, <60000 514>,
+			<65000 485>;
+	};
+
+	/* The vendor kernel bit-bangs both buses */
+	i2c-fuel-gauge {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm_pinmux 37 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm_pinmux 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		pinctrl-0 = <&fuel_gauge_i2c_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		fuel-gauge@36 {
+			compatible = "maxim,max17058";
+			reg = <0x36>;
+			maxim,rcomp = /bits/ 8 <0x48>;
+			maxim,double-soc;
+			power-supplies = <&charger>;
+			io-channels = <&battery_therm>;
+			io-channel-names = "temp";
+		};
+	};
+
+	i2c-charger {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm_pinmux 53 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm_pinmux 54 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		pinctrl-0 = <&charger_i2c_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		charger: charger@6 {
+			compatible = "summit,smb347";
+			reg = <0x06>;
+			interrupts-extended = <&tlmm_pinmux 7 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-0 = <&charger_irq_default>;
+			pinctrl-names = "default";
+			monitored-battery = <&battery>;
+			summit,enable-usb-charging;
+			summit,use-apsd;
+			summit,enable-charge-control = <SMB3XX_CHG_ENABLE_SW>;
+			summit,fast-voltage-threshold-microvolt = <2600000>;
+			summit,usb-current-limit-microamp = <2000000>;
+			/* at a battery temperature outside of its alert range */
+			summit,charge-current-compensation-microamp = <700000>;
+			io-channels = <&battery_therm>;
+			io-channel-names = "battery-temp";
+		};
+	};
+};
+
+&thermal_zones {
+	battery-thermal {
+		thermal-sensors = <&battery_therm>;
+	};
+};
+
+&pm8921_xoadc {
+	xoadc-ref-supply = <&pm8921_l14>;
+};
+
+&batt_therm {
+	qcom,ratiometric = <2>;
+};
+
+&tlmm_pinmux {
+	fuel_gauge_i2c_default: fuel-gauge-i2c-default-state {
+		pins = "gpio1", "gpio37";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	charger_i2c_default: charger-i2c-default-state {
+		pins = "gpio53", "gpio54";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	charger_irq_default: charger-irq-default-state {
+		pins = "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};

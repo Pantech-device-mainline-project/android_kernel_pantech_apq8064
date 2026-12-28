@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the USB port.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+&usb1 {
+	clocks = <&gcc USB_HS1_XCVR_CLK>,
+		 <&gcc USB_HS1_H_CLK>,
+		 <&rpmcc RPM_DAYTONA_FABRIC_CLK>;
+	clock-names = "core", "iface", "bus";
+
+	dr_mode = "peripheral";
+	extcon = <&charger>;
+
+	status = "okay";
+};
+
+&usb_hs1_phy {
+	extcon = <&charger>;
+	v3p3-supply = <&pm8921_l3>;
+	v1p8-supply = <&pm8921_l4>;
+	qcom,init-seq = /bits/ 8 <0x1 0x3f>, <0x2 0x33>, <0x3 0x33>;
+};

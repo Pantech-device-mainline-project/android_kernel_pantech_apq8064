@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the touch screen.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+&gsbi3 {
+	qcom,mode = <GSBI_PROT_I2C>;
+
+	status = "okay";
+};
+
+&gsbi3_i2c {
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	/* In the panel: it shares its supplies, and the panel driver resets it */
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		interrupts-extended = <&tlmm_pinmux 55 IRQ_TYPE_LEVEL_LOW>;
+
+		vdd-supply = <&pm8921_l11>;
+		vio-supply = <&pm8921_l21>;
+		syna,startup-delay-ms = <100>;
+
+		pinctrl-0 = <&touch_default>;
+		pinctrl-names = "default";
+
+		rmi4-f01@1 {
+			reg = <0x1>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f11@11 {
+			reg = <0x11>;
+			syna,sensor-type = <1>;
+		};
+	};
+};
+
+&tlmm_pinmux {
+	touch_default: touch-default-state {
+		pins = "gpio55";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};

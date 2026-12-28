@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the eMMC and the microSD slot.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+
+&pm8921_gpio {
+	sdcard_detect_default: sdcard-detect-default-state {
+		pins = "gpio24";
+		function = "normal";
+		input-enable;
+		bias-disable;
+		power-source = <PM8921_GPIO_S4>;
+	};
+};
+
+/* microSD */
+&sdcc3 {
+	cd-gpios = <&pm8921_gpio 24 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&sdcc3_default_state>, <&sdcard_detect_default>;
+	pinctrl-names = "default";
+	vmmc-supply = <&pm8921_l6>;
+	vqmmc-supply = <&pm8921_l7>;
+
+	status = "okay";
+};
+
+/* eMMC */
+&sdcc1 {
+	vmmc-supply = <&pm8921_l5>;
+	vqmmc-supply = <&pm8921_s4>;
+
+	status = "okay";
+};

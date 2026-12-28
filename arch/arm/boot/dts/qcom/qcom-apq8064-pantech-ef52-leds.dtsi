@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the indicator LED.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/leds/common.h>
+
+&pm8921 {
+	/* The low current LEDs are the ones of the PM8058 */
+	led@131 {
+		compatible = "qcom,pm8058-led";
+		reg = <0x131>;
+		color = <LED_COLOR_ID_RED>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+
+	led@132 {
+		compatible = "qcom,pm8058-led";
+		reg = <0x132>;
+		color = <LED_COLOR_ID_GREEN>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+
+	led@133 {
+		compatible = "qcom,pm8058-led";
+		reg = <0x133>;
+		color = <LED_COLOR_ID_BLUE>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+};

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the sensors, behind a processor of their own.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+/ {
+	reserved-memory {
+		dsps_mem: dsps@8fe00000 {
+			reg = <0x8fe00000 0x100000>;
+			no-map;
+		};
+	};
+};
+
+&dsps {
+	firmware-name = "image/dsps.mdt";
+	memory-region = <&dsps_mem>;
+
+	status = "okay";
+};
