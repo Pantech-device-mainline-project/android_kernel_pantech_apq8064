@@ -14,6 +14,7 @@
 #include <linux/interrupt.h>
 #include <linux/list.h>
 #include <linux/spinlock.h>
+#include <linux/ratelimit.h>
 #include <linux/slab.h>
 #include <linux/iommu.h>
 #include <linux/clk.h>
@@ -287,8 +288,8 @@ static void __program_context(void __iomem *base, int ctx,
 	/* Enable context fault interrupt */
 	SET_CFEIE(base, ctx, 1);
 
-	/* Stall access on a context fault and let the handler deal with it */
-	SET_CFCFG(base, ctx, 1);
+	/* End an access on a context fault, a stalled one blocks the master */
+	SET_CFCFG(base, ctx, 0);
 
 	/* Redirect all cacheable requests to L2 slave port. */
 	SET_RCISH(base, ctx, 1);
@@ -689,7 +690,9 @@ fail:
 
 irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 {
+	static DEFINE_RATELIMIT_STATE(rs, DEFAULT_RATELIMIT_INTERVAL, 2);
 	struct msm_iommu_dev *iommu = dev_id;
+	irqreturn_t handled = IRQ_NONE;
 	unsigned int fsr;
 	int i, ret;
 
@@ -700,9 +703,6 @@ irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 		goto fail;
 	}
 
-	pr_err("Unexpected IOMMU page fault!\n");
-	pr_err("base = %08x\n", (unsigned int)iommu->base);
-
 	ret = __enable_clocks(iommu);
 	if (ret)
 		goto fail;
@@ -710,16 +710,19 @@ irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 	for (i = 0; i < iommu->ncb; i++) {
 		fsr = GET_FSR(iommu->base, i);
 		if (fsr) {
-			pr_err("Fault occurred in context %d.\n", i);
-			pr_err("Interesting registers:\n");
-			print_ctx_regs(iommu->base, i);
-			SET_FSR(iommu->base, i, 0x4000000F);
+			if (__ratelimit(&rs)) {
+				pr_err("%s: unexpected page fault in context %d\n",
+				       dev_name(iommu->dev), i);
+				print_ctx_regs(iommu->base, i);
+			}
+			SET_FSR(iommu->base, i, fsr);
+			handled = IRQ_HANDLED;
 		}
 	}
 	__disable_clocks(iommu);
 fail:
 	spin_unlock(&msm_iommu_lock);
-	return 0;
+	return handled;
 }
 
 static struct iommu_ops msm_iommu_ops = {
