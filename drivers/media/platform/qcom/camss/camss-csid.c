@@ -139,6 +139,14 @@ static const struct csid_format_info formats_4_1[] = {
 		1,
 	},
 	{
+		/* There is no type for raw data in two bytes */
+		MEDIA_BUS_FMT_SBGGR10_2X8_PADLO_LE,
+		MIPI_CSI2_DT_USER_DEFINED(0),
+		DECODE_FORMAT_UNCOMPRESSED_8_BIT,
+		8,
+		2,
+	},
+	{
 		MEDIA_BUS_FMT_SBGGR12_1X12,
 		MIPI_CSI2_DT_RAW12,
 		DECODE_FORMAT_UNCOMPRESSED_12_BIT,
