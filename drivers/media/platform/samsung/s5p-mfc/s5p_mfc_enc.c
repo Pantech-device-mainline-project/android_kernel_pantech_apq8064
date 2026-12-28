@@ -1339,6 +1339,9 @@ static int enc_post_frame_start(struct s5p_mfc_ctx *ctx)
 		src_ready = false;
 	if (ctx->state == MFCINST_FINISHING && ctx->ref_queue_cnt == 0)
 		src_ready = false;
+	/* Scheduled again, it would lose the flags that the stop waits for */
+	if (ctx->state == MFCINST_ABORT)
+		src_ready = false;
 	if (!src_ready || ctx->dst_queue_cnt == 0)
 		clear_work_bit_irqsave(ctx);
 
@@ -2684,14 +2687,20 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 	unsigned long flags;
 	struct s5p_mfc_ctx *ctx = vb2_get_drv_priv(q);
 	struct s5p_mfc_dev *dev = ctx->dev;
+	bool running = false;
 
+	/* The interrupt handler takes the lock of the hardware for a while too */
+	spin_lock_irqsave(&dev->irqlock, flags);
 	if ((ctx->state == MFCINST_FINISHING ||
-		ctx->state == MFCINST_RUNNING) &&
-		dev->curr_ctx == ctx->num && dev->hw_lock) {
+	     ctx->state == MFCINST_RUNNING) &&
+	    dev->curr_ctx == ctx->num && dev->hw_lock) {
 		ctx->state = MFCINST_ABORT;
+		running = true;
+	}
+	spin_unlock_irqrestore(&dev->irqlock, flags);
+	if (running)
 		s5p_mfc_wait_for_done_ctx(ctx, S5P_MFC_R2H_CMD_FRAME_DONE_RET,
 					  0);
-	}
 	/* Without the header, the next start still has to produce it */
 	if (IS_MFCV6_PLUS(dev) || ctx->state != MFCINST_GOT_INST)
 		ctx->state = MFCINST_FINISHED;
