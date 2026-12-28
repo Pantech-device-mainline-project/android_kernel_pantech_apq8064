@@ -11,6 +11,8 @@
 #include <linux/devfreq-governor.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/module.h>
+#include <linux/msm_adreno_devfreq.h>
+#include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 
@@ -46,6 +48,8 @@ struct tz_data {
 	unsigned int first;	/* index in freq_table of the TZ level last */
 	unsigned int num;	/* number of TZ levels */
 	unsigned int old_polling_ms;
+	bool idle_only;		/* the older interface, see tz_start() */
+	bool idle;		/* the GPU has just become idle */
 	struct {
 		s64 total_time;
 		s64 busy_time;
@@ -84,6 +88,18 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	priv->bin.busy_time += min(stats->busy_time, stats->total_time);
 
 	/*
+	 * The older TZ takes one sample as one frame, and wants to see less than
+	 * about 6 ms of idle time in each: sample where the GPU becomes idle.
+	 * The timer is only for the GPU that never does.
+	 */
+	if (priv->idle_only) {
+		if (priv->bin.total_time < FLOOR ||
+		    (!priv->idle && priv->bin.busy_time <= CEILING))
+			return 0;
+		goto decide;
+	}
+
+	/*
 	 * Do not waste CPU cycles running this algorithm if
 	 * the GPU just started, or if less than FLOOR time
 	 * has passed since the last run or the gpu hasn't been
@@ -93,6 +109,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	    priv->bin.busy_time < MIN_BUSY)
 		return 0;
 
+decide:
 	level = tz_level(devfreq, priv, stats->current_frequency);
 
 	/*
@@ -100,11 +117,16 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	 * increase frequency.  Otherwise run the normal algorithm.
 	 */
 	if (priv->bin.busy_time > CEILING) {
-		val = -1 * level;
+		/* The kgsl of the older TZ goes a level at a time */
+		val = priv->idle_only ? -1 : -1 * level;
 	} else {
 		spin_lock(&tz_lock);
-		val = qcom_scm_dcvs_update(level, priv->bin.total_time,
-					   priv->bin.busy_time);
+		if (priv->idle_only)
+			val = qcom_scm_dcvs_update_idle(priv->bin.total_time -
+							priv->bin.busy_time, 0);
+		else
+			val = qcom_scm_dcvs_update(level, priv->bin.total_time,
+						   priv->bin.busy_time);
 		spin_unlock(&tz_lock);
 	}
 
@@ -147,6 +169,14 @@ static int tz_start(struct devfreq *devfreq)
 		priv->num = MAX_LEVELS;
 	}
 
+	/*
+	 * The TZ of the APQ8064 is not told the levels: it takes the idle time
+	 * alone and returns the change.
+	 */
+	priv->idle_only = of_machine_is_compatible("qcom,apq8064");
+	if (priv->idle_only)
+		goto start;
+
 	levels[0] = priv->num;
 	for (i = 0; i < priv->num; i++)
 		levels[1 + i] = devfreq->freq_table[devfreq->max_state - 1 - i];
@@ -159,10 +189,12 @@ static int tz_start(struct devfreq *devfreq)
 		return ret;
 	}
 
+start:
 	devfreq->governor_data = priv;
 
 	priv->old_polling_ms = devfreq->profile->polling_ms;
-	devfreq->profile->polling_ms = POLL_MS;
+	if (!priv->idle_only)
+		devfreq->profile->polling_ms = POLL_MS;
 	devfreq_monitor_start(devfreq);
 
 	return 0;
@@ -190,7 +222,10 @@ static int tz_handler(struct devfreq *devfreq, unsigned int event, void *data)
 		devfreq_monitor_stop(devfreq);
 		if (priv) {
 			devfreq->profile->polling_ms = priv->old_polling_ms;
+			/* MSM_ADRENO_DEVFREQ_IDLE comes with this lock */
+			mutex_lock(&devfreq->lock);
 			devfreq->governor_data = NULL;
+			mutex_unlock(&devfreq->lock);
 			kfree(priv);
 		}
 		break;
@@ -207,6 +242,14 @@ static int tz_handler(struct devfreq *devfreq, unsigned int event, void *data)
 
 	case DEVFREQ_GOV_RESUME:
 		devfreq_monitor_resume(devfreq);
+		break;
+
+	case MSM_ADRENO_DEVFREQ_IDLE:
+		if (!priv || !priv->idle_only)
+			break;
+		priv->idle = true;
+		update_devfreq(devfreq);
+		priv->idle = false;
 		break;
 
 	default:

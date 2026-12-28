@@ -649,6 +649,10 @@ static void msm_devfreq_idle_work(struct kthread_work *work)
 	 */
 	mutex_lock(&df->devfreq->lock);
 
+	/* The end of a frame, where the older kgsl runs its governor */
+	df->devfreq->governor->event_handler(df->devfreq,
+					     MSM_ADRENO_DEVFREQ_IDLE, NULL);
+
 	idle_freq = get_freq(gpu);
 
 	if (priv->gpu_clamp_to_idle)

@@ -12,6 +12,9 @@
 
 #include <linux/devfreq.h>
 
+/* The event for the governor when the GPU becomes idle, with the devfreq lock */
+#define MSM_ADRENO_DEVFREQ_IDLE		0x100
+
 /* Flags used to send bus modifier hint from busmon governer to driver */
 #define BUSMON_FLAG_FAST_HINT		BIT(0)
 #define BUSMON_FLAG_SUPER_FAST_HINT	BIT(1)

@@ -1149,6 +1149,30 @@ int qcom_scm_dcvs_update(int level, u32 total_time, u32 busy_time)
 EXPORT_SYMBOL_GPL(qcom_scm_dcvs_update);
 
 /**
+ * qcom_scm_dcvs_update_idle() - Ask the older DCVS of the TZ for the next level
+ * @idle_time:	time the GPU was idle in the sample in us
+ * @id:		number of the GPU, 0 for the 3D one
+ *
+ * The TZ of the APQ8064 has no list of the levels and takes only this.
+ *
+ * Return: the number of levels to move by, negative to go faster.
+ */
+int qcom_scm_dcvs_update_idle(u32 idle_time, u32 id)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_IO,
+		.cmd = QCOM_SCM_IO_DCVS_UPDATE,
+		.arginfo = QCOM_SCM_ARGS(2),
+		.args[0] = idle_time,
+		.args[1] = id,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+
+	return qcom_scm_call_atomic(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_dcvs_update_idle);
+
+/**
  * qcom_scm_io_reset() - Reset the history of the DCVS of the TZ
  */
 int qcom_scm_io_reset(void)
