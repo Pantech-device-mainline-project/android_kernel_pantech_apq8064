@@ -8,6 +8,8 @@
 
 #include <linux/clk.h>
 #include <linux/err.h>
+#include <linux/interconnect.h>
+#include <linux/interrupt.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include "s5p_mfc_common.h"
@@ -42,6 +44,23 @@ int s5p_mfc_init_pm(struct s5p_mfc_dev *dev)
 	if (dev->variant->use_clock_gating)
 		pm->clock_gate = pm->clocks[0];
 
+	if (dev->variant->clk_rate) {
+		int ret = clk_set_rate(pm->clocks[0], dev->variant->clk_rate);
+
+		if (ret)
+			return ret;
+	}
+
+	if (dev->variant->peak_bw) {
+		pm->icc_enc = devm_of_icc_get(pm->device, "enc-mem");
+		if (IS_ERR(pm->icc_enc))
+			return PTR_ERR(pm->icc_enc);
+
+		pm->icc_dec = devm_of_icc_get(pm->device, "dec-mem");
+		if (IS_ERR(pm->icc_dec))
+			return PTR_ERR(pm->icc_dec);
+	}
+
 	pm_runtime_enable(pm->device);
 	return 0;
 }
@@ -61,6 +80,17 @@ void s5p_mfc_clock_off(struct s5p_mfc_dev *dev)
 	clk_disable(dev->pm.clock_gate);
 }
 
+static int s5p_mfc_set_bw(struct s5p_mfc_dev *dev, u32 peak_bw)
+{
+	int ret;
+
+	ret = icc_set_bw(dev->pm.icc_enc, 0, peak_bw);
+	if (ret)
+		return ret;
+
+	return icc_set_bw(dev->pm.icc_dec, 0, peak_bw);
+}
+
 int s5p_mfc_power_on(struct s5p_mfc_dev *dev)
 {
 	int i, ret = 0;
@@ -68,6 +98,12 @@ int s5p_mfc_power_on(struct s5p_mfc_dev *dev)
 	ret = pm_runtime_resume_and_get(dev->pm.device);
 	if (ret < 0)
 		return ret;
+
+	ret = s5p_mfc_set_bw(dev, dev->variant->peak_bw);
+	if (ret < 0) {
+		pm_runtime_put(dev->pm.device);
+		return ret;
+	}
 
 	/* clock control */
 	for (i = 0; i < dev->pm.num_clocks; i++) {
@@ -82,10 +118,13 @@ int s5p_mfc_power_on(struct s5p_mfc_dev *dev)
 	/* prepare for software clock gating */
 	clk_disable(dev->pm.clock_gate);
 
+	enable_irq(dev->irq);
+
 	return 0;
 err:
 	while (--i >= 0)
 		clk_disable_unprepare(dev->pm.clocks[i]);
+	s5p_mfc_set_bw(dev, 0);
 	pm_runtime_put(dev->pm.device);
 	return ret;
 }
@@ -94,11 +133,15 @@ int s5p_mfc_power_off(struct s5p_mfc_dev *dev)
 {
 	int i;
 
+	disable_irq(dev->irq);
+
 	/* finish software clock gating */
 	clk_enable(dev->pm.clock_gate);
 
 	for (i = 0; i < dev->pm.num_clocks; i++)
 		clk_disable_unprepare(dev->pm.clocks[i]);
+
+	s5p_mfc_set_bw(dev, 0);
 
 	return pm_runtime_put_sync(dev->pm.device);
 }

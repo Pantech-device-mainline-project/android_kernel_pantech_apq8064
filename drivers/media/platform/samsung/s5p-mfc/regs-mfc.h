@@ -443,6 +443,9 @@
 #define DEF_CPB_SIZE		(256 * SZ_1K)	/* 256KB */
 #define MAX_CPB_SIZE		(4 * SZ_1M)	/* 4MB */
 #define MAX_FW_SIZE		(384 * SZ_1K)
+#define MAX_FW_SIZE_APQ8064	SZ_1M
+#define MFC_H264_CTX_BUF_SIZE_APQ8064	(800 * SZ_1K)
+#define MFC_CTX_BUF_SIZE_APQ8064	(20 * SZ_1K)
 
 #define MFC_VERSION		0x51
 #define MFC_NUM_PORTS		2

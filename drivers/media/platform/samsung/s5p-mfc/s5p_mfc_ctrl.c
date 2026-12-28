@@ -9,6 +9,7 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/firmware.h>
+#include <linux/iopoll.h>
 #include <linux/jiffies.h>
 #include <linux/sched.h>
 #include "s5p_mfc_cmd.h"
@@ -207,6 +208,44 @@ static inline void s5p_mfc_clear_cmds(struct s5p_mfc_dev *dev)
 	}
 }
 
+/*
+ * Qualcomm put a bridge to its AXI fabric behind the core. It has to be idle
+ * and reset before the core comes out of the reset.
+ */
+#define QCOM_AXI_OOO_RD			0x80004
+#define QCOM_AXI_OOO_WR			0x80008
+#define QCOM_AXI_CTL			0x80014
+#define QCOM_AXI_CTL_HALT_REQ		BIT(0)
+#define QCOM_AXI_CTL_RESET		BIT(4)
+#define QCOM_AXI_STATUS			0x80018
+#define QCOM_AXI_STATUS_HALT_ACK	GENMASK(1, 0)
+#define QCOM_AXI_MAX_BURST		0x8003c
+
+static int s5p_mfc_init_qcom_axi(struct s5p_mfc_dev *dev)
+{
+	u32 val;
+	int ret;
+
+	mfc_write(dev, 1, QCOM_AXI_OOO_RD);
+	mfc_write(dev, 1, QCOM_AXI_OOO_WR);
+
+	mfc_write(dev, QCOM_AXI_CTL_HALT_REQ, QCOM_AXI_CTL);
+	ret = readl_poll_timeout(dev->regs_base + QCOM_AXI_STATUS, val,
+				 (val & QCOM_AXI_STATUS_HALT_ACK) ==
+				 QCOM_AXI_STATUS_HALT_ACK, 10, 100000);
+	if (ret) {
+		mfc_err("The AXI bridge does not halt: 0x%x\n", val);
+		return ret;
+	}
+
+	mfc_write(dev, QCOM_AXI_CTL_RESET, QCOM_AXI_CTL);
+	mfc_write(dev, 0, QCOM_AXI_CTL);
+	/* Bursts of 8 in both directions */
+	mfc_write(dev, 8 << 8 | 8, QCOM_AXI_MAX_BURST);
+
+	return 0;
+}
+
 /* Initialize hardware */
 int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
 {
@@ -233,6 +272,13 @@ int s5p_mfc_init_hw(struct s5p_mfc_dev *dev)
 	s5p_mfc_init_memctrl(dev);
 	/* 2. Initialize registers of channel I/F */
 	s5p_mfc_clear_cmds(dev);
+	if (dev->variant->has_qcom_axi) {
+		ret = s5p_mfc_init_qcom_axi(dev);
+		if (ret) {
+			s5p_mfc_clock_off(dev);
+			return ret;
+		}
+	}
 	/* 3. Release reset signal to the RISC */
 	s5p_mfc_clean_dev_int_flags(dev);
 	if (IS_MFCV6_PLUS(dev)) {
@@ -403,6 +449,13 @@ int s5p_mfc_wakeup(struct s5p_mfc_dev *dev)
 	s5p_mfc_init_memctrl(dev);
 	/* 2. Initialize registers of channel I/F */
 	s5p_mfc_clear_cmds(dev);
+	if (dev->variant->has_qcom_axi) {
+		ret = s5p_mfc_init_qcom_axi(dev);
+		if (ret) {
+			s5p_mfc_clock_off(dev);
+			return ret;
+		}
+	}
 	s5p_mfc_clean_dev_int_flags(dev);
 	/* 3. Send MFC wakeup command and wait for completion*/
 	if (IS_MFCV8_PLUS(dev))

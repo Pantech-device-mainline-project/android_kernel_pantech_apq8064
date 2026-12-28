@@ -97,7 +97,7 @@
 #define S5P_MFC_R2H_CMD_ENC_BUFFER_FUL_RET	16
 #define S5P_MFC_R2H_CMD_ERR_RET			32
 
-#define MFC_MAX_CLOCKS		4
+#define MFC_MAX_CLOCKS		5
 
 #define mfc_read(dev, offset)		readl(dev->regs_base + (offset))
 #define mfc_write(dev, data, offset)	writel((data), dev->regs_base + \
@@ -199,6 +199,8 @@ struct s5p_mfc_pm {
 	struct clk	*clocks[MFC_MAX_CLOCKS];
 	int		num_clocks;
 	bool		use_clock_gating;
+	struct icc_path	*icc_enc;
+	struct icc_path	*icc_dec;
 
 	struct device	*device;
 };
@@ -234,6 +236,9 @@ struct s5p_mfc_variant {
 	const char	*clk_names[MFC_MAX_CLOCKS];
 	int		num_clocks;
 	bool		use_clock_gating;
+	bool		has_qcom_axi;
+	unsigned long	clk_rate;
+	u32		peak_bw;
 };
 
 /**

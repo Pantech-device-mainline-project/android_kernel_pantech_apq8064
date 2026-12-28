@@ -8,6 +8,7 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -1330,8 +1331,9 @@ static int s5p_mfc_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 	dev->irq = ret;
+	/* The line can be asserted while the power is off */
 	ret = devm_request_irq(&pdev->dev, dev->irq, s5p_mfc_irq,
-					0, pdev->name, dev);
+			       IRQF_NO_AUTOEN, pdev->name, dev);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to install irq (%d)\n", ret);
 		return ret;
@@ -1559,6 +1561,33 @@ static const struct s5p_mfc_variant mfc_drvdata_v5 = {
 	.use_clock_gating = true,
 };
 
+static const struct s5p_mfc_buf_size_v5 mfc_buf_size_apq8064 = {
+	.h264_ctx	= MFC_H264_CTX_BUF_SIZE_APQ8064,
+	.non_h264_ctx	= MFC_CTX_BUF_SIZE_APQ8064,
+	.dsc		= DESC_BUF_SIZE,
+	.shm		= SHARED_BUF_SIZE,
+};
+
+static const struct s5p_mfc_buf_size buf_size_apq8064 = {
+	.fw	= MAX_FW_SIZE_APQ8064,
+	.cpb	= MAX_CPB_SIZE,
+	.priv	= &mfc_buf_size_apq8064,
+};
+
+/* The two ports have an IOMMU each, with the same memory behind them */
+static const struct s5p_mfc_variant mfc_drvdata_apq8064 = {
+	.version	= MFC_VERSION,
+	.version_bit	= MFC_V5_BIT,
+	.port_num	= 1,
+	.buf_size	= &buf_size_apq8064,
+	.fw_name[0]	= "vidc_1080p.fw",
+	.clk_names	= {"core", "iface", "bus", "bus_a", "bus_b"},
+	.num_clocks	= 5,
+	.has_qcom_axi	= true,
+	.clk_rate	= 200000000,
+	.peak_bw	= MBps_to_icc(2560),
+};
+
 static const struct s5p_mfc_buf_size_v6 mfc_buf_size_v6 = {
 	.dev_ctx	= MFC_CTX_BUF_SIZE_V6,
 	.h264_dec_ctx	= MFC_H264_DEC_CTX_BUF_SIZE_V6,
@@ -1729,6 +1758,9 @@ static const struct of_device_id exynos_mfc_match[] = {
 	}, {
 		.compatible = "tesla,fsd-mfc",
 		.data = &mfc_drvdata_v12,
+	}, {
+		.compatible = "qcom,apq8064-vidc",
+		.data = &mfc_drvdata_apq8064,
 	},
 	{},
 };
