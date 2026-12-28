@@ -1285,6 +1285,11 @@
 			#clock-cells = <0>;
 		};
 
+		dsps-time@200024 {
+			compatible = "qcom,apq8064-dsps-time";
+			reg = <0x00200024 0x4>;
+		};
+
 		rpm: rpm@108000 {
 			compatible = "qcom,rpm-apq8064";
 			reg = <0x108000 0x1000>;
