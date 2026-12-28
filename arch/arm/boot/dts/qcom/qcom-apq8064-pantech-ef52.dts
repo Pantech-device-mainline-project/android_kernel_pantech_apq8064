@@ -12,6 +12,7 @@
 
 #include "qcom-apq8064-pantech-ef52-audio.dtsi"
 #include "qcom-apq8064-pantech-ef52-battery.dtsi"
+#include "qcom-apq8064-pantech-ef52-camera.dtsi"
 #include "qcom-apq8064-pantech-ef52-cpu.dtsi"
 #include "qcom-apq8064-pantech-ef52-keys.dtsi"
 #include "qcom-apq8064-pantech-ef52-leds.dtsi"

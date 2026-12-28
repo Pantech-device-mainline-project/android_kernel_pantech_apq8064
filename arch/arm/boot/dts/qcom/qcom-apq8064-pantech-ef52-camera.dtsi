@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the cameras.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+
+&camss {
+	vdda-supply = <&pm8921_l2>;
+
+	status = "okay";
+
+	ports {
+		port@0 {
+			csiphy0_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&camera_rear_ep>;
+			};
+		};
+	};
+};
+
+/ {
+	/*
+	 * The pins belong to the I2C controller of GSBI4, but only behind a mux
+	 * that has no driver. There is little to say to the cameras.
+	 */
+	i2c-camera {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm_pinmux 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm_pinmux 11 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <3>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* 13 megapixels, with a processor and a flash memory of its own */
+		camera@3c {
+			compatible = "renesas,ce1502";
+			reg = <0x3c>;
+			clocks = <&mmcc CAMCLK0_CLK>;
+			assigned-clocks = <&mmcc CAMCLK0_CLK>;
+			assigned-clock-rates = <24000000>;
+			pinctrl-0 = <&cam_mclk0_default>, <&cam_rear_default>,
+				    <&cam_flash_default>;
+			pinctrl-names = "default";
+			reset-gpios = <&pm8921_gpio 28 GPIO_ACTIVE_LOW>;
+			standby-gpios = <&pm8921_gpio 31 GPIO_ACTIVE_LOW>;
+			ram-enable-gpios = <&pm8921_gpio 17 GPIO_ACTIVE_HIGH>;
+			flash-gpios = <&tlmm_pinmux 3 GPIO_ACTIVE_HIGH>;
+			vddcore-supply = <&pm8921_s8>;
+			vddio-supply = <&pm8921_lvs5>;
+			vddram-supply = <&pm8921_l29>;
+			vddsys-supply = <&pm8921_l15>;
+			vana-supply = <&pm8921_l8>;
+			vdig-supply = <&pm8921_l12>;
+			vif-supply = <&pm8921_l23>;
+			vaf-supply = <&pm8921_l16>;
+			orientation = <1>;
+
+			port {
+				camera_rear_ep: endpoint {
+					data-lanes = <1 2 3 4>;
+					remote-endpoint = <&csiphy0_ep>;
+				};
+			};
+		};
+	};
+};
+
+&pm8921_gpio {
+	cam_rear_default: cam-rear-default-state {
+		pins = "gpio17", "gpio28", "gpio31";
+		function = "normal";
+		output-low;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+};
+
+&tlmm_pinmux {
+	cam_flash_default: cam-flash-default-state {
+		pins = "gpio3";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio5";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
