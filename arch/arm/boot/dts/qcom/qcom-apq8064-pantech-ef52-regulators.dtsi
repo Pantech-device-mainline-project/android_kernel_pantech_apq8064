@@ -25,6 +25,7 @@
 			regulator-max-microvolt = <1225000>;
 			regulator-always-on;
 			qcom,switch-mode-frequency = <3200000>;
+			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
 			bias-pull-down;
 		};
 
@@ -44,6 +45,7 @@
 			regulator-min-microvolt = <1150000>;
 			regulator-max-microvolt = <1150000>;
 			qcom,switch-mode-frequency = <4800000>;
+			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
 			bias-pull-down;
 		};
 
@@ -60,6 +62,7 @@
 			regulator-min-microvolt = <1300000>;
 			regulator-max-microvolt = <1300000>;
 			qcom,switch-mode-frequency = <3200000>;
+			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
 		};
 
 		/* The core of the camera ISP: too much for the low power mode */
