@@ -38,6 +38,106 @@
 
 static const struct parent_dev_ops vfe_parent_dev_ops;
 
+static const struct camss_subdev_resources csiphy_res_8064[] = {
+	/* CSIPHY0 */
+	{
+		.regulators = {},
+		.clock = { "csi_ahb", "csiphy0_timer" },
+		.clock_rate = { { 0 },
+				{ 177780000 } },
+		.reg = { "csiphy0" },
+		.interrupt = { "csiphy0" },
+		.csiphy = {
+			.id = 0,
+			.hw_ops = &csiphy_ops_2ph_0_9,
+			.formats = &csiphy_formats_8x16
+		}
+	},
+
+	/* CSIPHY1 */
+	{
+		.regulators = {},
+		.clock = { "csi_ahb", "csiphy1_timer" },
+		.clock_rate = { { 0 },
+				{ 177780000 } },
+		.reg = { "csiphy1" },
+		.interrupt = { "csiphy1" },
+		.csiphy = {
+			.id = 1,
+			.hw_ops = &csiphy_ops_2ph_0_9,
+			.formats = &csiphy_formats_8x16
+		}
+	},
+};
+
+static const struct camss_subdev_resources csid_res_8064[] = {
+	/* CSID0 */
+	{
+		.regulators = {
+			{ .supply = "vdda", .init_load_uA = 40000 }
+		},
+		.clock = { "csi_ahb", "csi0", "csi0_phy" },
+		.clock_rate = { { 0 },
+				{ 177780000 },
+				{ 0 } },
+		.reg = { "csid0" },
+		.interrupt = { "csid0" },
+		.csid = {
+			.hw_ops = &csid_ops_2_0,
+			.parent_dev_ops = &vfe_parent_dev_ops,
+			.formats = &csid_formats_4_1
+		}
+	},
+
+	/* CSID1 */
+	{
+		.regulators = {
+			{ .supply = "vdda", .init_load_uA = 40000 }
+		},
+		.clock = { "csi_ahb", "csi1", "csi1_phy" },
+		.clock_rate = { { 0 },
+				{ 177780000 },
+				{ 0 } },
+		.reg = { "csid1" },
+		.interrupt = { "csid1" },
+		.csid = {
+			.hw_ops = &csid_ops_2_0,
+			.parent_dev_ops = &vfe_parent_dev_ops,
+			.formats = &csid_formats_4_1
+		}
+	},
+};
+
+/* The interfaces only leave the reset with the clocks of all of them running */
+static const struct camss_subdev_resources ispif_res_8064 = {
+	.clock = { "csi_ahb", "csi0", "csi1",
+		   "csi_pix", "csi_pix1", "csi_rdi", "csi_rdi1", "csi_rdi2" },
+	.clock_for_reset = { "vfe0", "vfe_ahb", "vfe_axi", "csi_vfe0" },
+	.reg = { "ispif" },
+	.interrupt = { "ispif" },
+};
+
+static const struct camss_subdev_resources vfe_res_8064[] = {
+	/* VFE0 */
+	{
+		.regulators = {},
+		.clock = { "vfe0", "vfe_ahb", "vfe_axi", "csi_vfe0" },
+		.clock_rate = { { 200000000 },
+				{ 0 },
+				{ 0 },
+				{ 0 } },
+		.reg = { "vfe0" },
+		.interrupt = { "vfe0" },
+		.vfe = {
+			/* RDI1 and RDI2 exist, but nothing came out of them */
+			.line_num = 1,
+			.hw_ops = &vfe_ops_3_3,
+			.formats_rdi = &vfe_formats_rdi_8x16,
+			.formats_pix = &vfe_formats_pix_8x16
+		}
+	}
+};
+
 static const struct camss_subdev_resources csiphy_res_8x16[] = {
 	/* CSIPHY0 */
 	{
@@ -5434,6 +5534,13 @@ static int camss_probe(struct platform_device *pdev)
 
 	camss->res = of_device_get_match_data(dev);
 
+	/*
+	 * The raw interfaces of this VFE write as much as the sensor sends,
+	 * whatever the size of the buffer is. Only the IOMMU can stop them.
+	 */
+	if (camss->res->version == CAMSS_8064 && !device_iommu_mapped(dev))
+		return dev_err_probe(dev, -ENODEV, "no IOMMU\n");
+
 	atomic_set(&camss->ref_count, 0);
 	camss->dev = dev;
 	platform_set_drvdata(pdev, camss);
@@ -5454,7 +5561,8 @@ static int camss_probe(struct platform_device *pdev)
 	if (!camss->csid)
 		return -ENOMEM;
 
-	if (camss->res->version == CAMSS_8x16 ||
+	if (camss->res->version == CAMSS_8064 ||
+	    camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39 ||
 	    camss->res->version == CAMSS_8x53 ||
 	    camss->res->version == CAMSS_8x96) {
@@ -5582,6 +5690,17 @@ static void camss_remove(struct platform_device *pdev)
 
 	camss_genpd_cleanup(camss);
 }
+
+static const struct camss_resources apq8064_resources = {
+	.version = CAMSS_8064,
+	.csiphy_res = csiphy_res_8064,
+	.csid_res = csid_res_8064,
+	.ispif_res = &ispif_res_8064,
+	.vfe_res = vfe_res_8064,
+	.csiphy_num = ARRAY_SIZE(csiphy_res_8064),
+	.csid_num = ARRAY_SIZE(csid_res_8064),
+	.vfe_num = ARRAY_SIZE(vfe_res_8064),
+};
 
 static const struct camss_resources msm8916_resources = {
 	.version = CAMSS_8x16,
@@ -5817,6 +5936,7 @@ static const struct camss_resources x1e80100_resources = {
 };
 
 static const struct of_device_id camss_dt_match[] = {
+	{ .compatible = "qcom,apq8064-camss", .data = &apq8064_resources },
 	{ .compatible = "qcom,msm8916-camss", .data = &msm8916_resources },
 	{ .compatible = "qcom,msm8939-camss", .data = &msm8939_resources },
 	{ .compatible = "qcom,msm8953-camss", .data = &msm8953_resources },

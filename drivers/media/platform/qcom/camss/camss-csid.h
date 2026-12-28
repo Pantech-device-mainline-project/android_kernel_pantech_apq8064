@@ -212,6 +212,7 @@ extern const struct csid_formats csid_formats_4_1;
 extern const struct csid_formats csid_formats_4_7;
 extern const struct csid_formats csid_formats_gen2;
 
+extern const struct csid_hw_ops csid_ops_2_0;
 extern const struct csid_hw_ops csid_ops_4_1;
 extern const struct csid_hw_ops csid_ops_4_7;
 extern const struct csid_hw_ops csid_ops_340;

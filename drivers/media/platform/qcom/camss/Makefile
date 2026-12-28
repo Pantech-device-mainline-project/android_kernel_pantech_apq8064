@@ -4,6 +4,7 @@
 qcom-camss-objs += \
 		camss.o \
 		camss-csid.o \
+		camss-csid-2-0.o \
 		camss-csid-4-1.o \
 		camss-csid-4-7.o \
 		camss-csid-340.o \
@@ -11,6 +12,7 @@ qcom-camss-objs += \
 		camss-csid-gen2.o \
 		camss-csid-gen3.o \
 		camss-csiphy.o \
+		camss-csiphy-2ph-0-9.o \
 		camss-csiphy-2ph-1-0.o \
 		camss-csiphy-3ph-1-0.o \
 		camss-format.o \
@@ -18,6 +20,7 @@ qcom-camss-objs += \
 		camss-tpg.o \
 		camss-tpg-gen1.o \
 		camss-vfe.o \
+		camss-vfe-3-3.o \
 		camss-vfe-4-1.o \
 		camss-vfe-4-7.o \
 		camss-vfe-4-8.o \

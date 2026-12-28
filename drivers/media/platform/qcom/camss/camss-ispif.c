@@ -25,8 +25,6 @@
 
 #define MSM_ISPIF_NAME "msm_ispif"
 
-#define ISPIF_RST_CMD_0			0x008
-#define ISPIF_RST_CMD_1			0x00c
 #define ISPIF_RST_CMD_0_STROBED_RST_EN		(1 << 0)
 #define ISPIF_RST_CMD_0_MISC_LOGIC_RST		(1 << 1)
 #define ISPIF_RST_CMD_0_SW_REG_RST		(1 << 2)
@@ -44,40 +42,52 @@
 #define ISPIF_RST_CMD_0_RDI_OUTPUT_0_MISR_RST	(1 << 17)
 #define ISPIF_RST_CMD_0_RDI_OUTPUT_1_MISR_RST	(1 << 18)
 #define ISPIF_RST_CMD_0_RDI_OUTPUT_2_MISR_RST	(1 << 19)
-#define ISPIF_IRQ_GLOBAL_CLEAR_CMD	0x01c
+#define ISPIF_VFE_m_IRQ_STATUS_0_RESET_DONE	(1 << 27)
 #define ISPIF_VFE_m_CTRL_0(m)		(0x200 + 0x200 * (m))
 #define ISPIF_VFE_m_CTRL_0_PIX0_LINE_BUF_EN	(1 << 6)
-#define ISPIF_VFE_m_IRQ_MASK_0(m)	(0x208 + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_MASK_0(ispif, m)	\
+					((ispif)->regs->irq_mask[0] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_MASK_0_PIX0_ENABLE	0x00001249
 #define ISPIF_VFE_m_IRQ_MASK_0_PIX0_MASK	0x00001fff
 #define ISPIF_VFE_m_IRQ_MASK_0_RDI0_ENABLE	0x02492000
 #define ISPIF_VFE_m_IRQ_MASK_0_RDI0_MASK	0x03ffe000
-#define ISPIF_VFE_m_IRQ_MASK_1(m)	(0x20c + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_MASK_1(ispif, m)	\
+					((ispif)->regs->irq_mask[1] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_MASK_1_PIX1_ENABLE	0x00001249
 #define ISPIF_VFE_m_IRQ_MASK_1_PIX1_MASK	0x00001fff
 #define ISPIF_VFE_m_IRQ_MASK_1_RDI1_ENABLE	0x02492000
 #define ISPIF_VFE_m_IRQ_MASK_1_RDI1_MASK	0x03ffe000
-#define ISPIF_VFE_m_IRQ_MASK_2(m)	(0x210 + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_MASK_2(ispif, m)	\
+					((ispif)->regs->irq_mask[2] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_MASK_2_RDI2_ENABLE	0x00001249
 #define ISPIF_VFE_m_IRQ_MASK_2_RDI2_MASK	0x00001fff
-#define ISPIF_VFE_m_IRQ_STATUS_0(m)	(0x21c + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_STATUS_0(ispif, m)	\
+					((ispif)->regs->irq_status[0] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_STATUS_0_PIX0_OVERFLOW	(1 << 12)
 #define ISPIF_VFE_m_IRQ_STATUS_0_RDI0_OVERFLOW	(1 << 25)
-#define ISPIF_VFE_m_IRQ_STATUS_1(m)	(0x220 + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_STATUS_1(ispif, m)	\
+					((ispif)->regs->irq_status[1] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_STATUS_1_PIX1_OVERFLOW	(1 << 12)
 #define ISPIF_VFE_m_IRQ_STATUS_1_RDI1_OVERFLOW	(1 << 25)
-#define ISPIF_VFE_m_IRQ_STATUS_2(m)	(0x224 + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_STATUS_2(ispif, m)	\
+					((ispif)->regs->irq_status[2] + 0x200 * (m))
 #define ISPIF_VFE_m_IRQ_STATUS_2_RDI2_OVERFLOW	(1 << 12)
-#define ISPIF_VFE_m_IRQ_CLEAR_0(m)	(0x230 + 0x200 * (m))
-#define ISPIF_VFE_m_IRQ_CLEAR_1(m)	(0x234 + 0x200 * (m))
-#define ISPIF_VFE_m_IRQ_CLEAR_2(m)	(0x238 + 0x200 * (m))
-#define ISPIF_VFE_m_INTF_INPUT_SEL(m)	(0x244 + 0x200 * (m))
-#define ISPIF_VFE_m_INTF_CMD_0(m)	(0x248 + 0x200 * (m))
-#define ISPIF_VFE_m_INTF_CMD_1(m)	(0x24c + 0x200 * (m))
-#define ISPIF_VFE_m_PIX_INTF_n_CID_MASK(m, n)	\
-					(0x254 + 0x200 * (m) + 0x4 * (n))
-#define ISPIF_VFE_m_RDI_INTF_n_CID_MASK(m, n)	\
-					(0x264 + 0x200 * (m) + 0x4 * (n))
+#define ISPIF_VFE_m_IRQ_CLEAR_0(ispif, m)	\
+					((ispif)->regs->irq_clear[0] + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_CLEAR_1(ispif, m)	\
+					((ispif)->regs->irq_clear[1] + 0x200 * (m))
+#define ISPIF_VFE_m_IRQ_CLEAR_2(ispif, m)	\
+					((ispif)->regs->irq_clear[2] + 0x200 * (m))
+#define ISPIF_VFE_m_INTF_INPUT_SEL(ispif, m)	\
+					((ispif)->regs->input_sel + 0x200 * (m))
+#define ISPIF_VFE_m_INTF_CMD_0(ispif, m)	\
+					((ispif)->regs->intf_cmd[0] + 0x200 * (m))
+#define ISPIF_VFE_m_INTF_CMD_1(ispif, m)	\
+					((ispif)->regs->intf_cmd[1] + 0x200 * (m))
+#define ISPIF_VFE_m_PIX_INTF_n_CID_MASK(ispif, m, n)	\
+					((ispif)->regs->pix_cid_mask[n] + 0x200 * (m))
+#define ISPIF_VFE_m_RDI_INTF_n_CID_MASK(ispif, m, n)	\
+					((ispif)->regs->rdi_cid_mask[n] + 0x200 * (m))
 /* PACK_CFG registers are 8x96 only */
 #define ISPIF_VFE_m_RDI_INTF_n_PACK_CFG_0(m, n)	\
 					(0x270 + 0x200 * (m) + 0x4 * (n))
@@ -85,10 +95,10 @@
 					(0x27c + 0x200 * (m) + 0x4 * (n))
 #define ISPIF_VFE_m_RDI_INTF_n_PACK_CFG_0_CID_c_PLAIN(cid)	\
 					(1 << (((cid) % 8) * 4))
-#define ISPIF_VFE_m_PIX_INTF_n_STATUS(m, n)	\
-					(0x2c0 + 0x200 * (m) + 0x4 * (n))
-#define ISPIF_VFE_m_RDI_INTF_n_STATUS(m, n)	\
-					(0x2d0 + 0x200 * (m) + 0x4 * (n))
+#define ISPIF_VFE_m_PIX_INTF_n_STATUS(ispif, m, n)	\
+					((ispif)->regs->pix_status[n] + 0x200 * (m))
+#define ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, m, n)	\
+					((ispif)->regs->rdi_status[n] + 0x200 * (m))
 
 #define CSI_PIX_CLK_MUX_SEL		0x000
 #define CSI_RDI_CLK_MUX_SEL		0x008
@@ -103,6 +113,49 @@ enum ispif_intf_cmd {
 	CMD_DISABLE_IMMEDIATELY = 0x2,
 	CMD_ALL_DISABLE_IMMEDIATELY = 0xaaaaaaaa,
 	CMD_ALL_NO_CHANGE = 0xffffffff,
+};
+
+struct ispif_regs {
+	u16 rst_cmd[MSM_ISPIF_VFE_NUM];
+	u16 global_clear;
+	u16 irq_mask[3];
+	u16 irq_status[3];
+	u16 irq_clear[3];
+	u16 input_sel;
+	u16 intf_cmd[2];
+	u16 pix_cid_mask[2];
+	u16 rdi_cid_mask[3];
+	u16 pix_status[2];
+	u16 rdi_status[3];
+};
+
+/* With one VFE, the second reset command is not used */
+static const struct ispif_regs ispif_regs_8064 = {
+	.rst_cmd = { 0x000 },
+	.global_clear = 0x124,
+	.irq_mask = { 0x100, 0x10c, 0x118 },
+	.irq_status = { 0x108, 0x114, 0x120 },
+	.irq_clear = { 0x104, 0x110, 0x11c },
+	.input_sel = 0x00c,
+	.intf_cmd = { 0x004, 0x030 },
+	.pix_cid_mask = { 0x010, 0x038 },
+	.rdi_cid_mask = { 0x014, 0x03c, 0x044 },
+	.pix_status = { 0x024, 0x060 },
+	.rdi_status = { 0x028, 0x064, 0x06c },
+};
+
+static const struct ispif_regs ispif_regs_8x16 = {
+	.rst_cmd = { 0x008, 0x00c },
+	.global_clear = 0x01c,
+	.irq_mask = { 0x208, 0x20c, 0x210 },
+	.irq_status = { 0x21c, 0x220, 0x224 },
+	.irq_clear = { 0x230, 0x234, 0x238 },
+	.input_sel = 0x244,
+	.intf_cmd = { 0x248, 0x24c },
+	.pix_cid_mask = { 0x254, 0x258 },
+	.rdi_cid_mask = { 0x264, 0x268, 0x26c },
+	.pix_status = { 0x2c0, 0x2c4 },
+	.rdi_status = { 0x2d0, 0x2d4, 0x2d8 },
 };
 
 static const u32 ispif_formats_8x16[] = {
@@ -164,21 +217,21 @@ static irqreturn_t ispif_isr_8x96(int irq, void *dev)
 	struct camss *camss = ispif->camss;
 	u32 value0, value1, value2, value3, value4, value5;
 
-	value0 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(0));
-	value1 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(0));
-	value2 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(0));
-	value3 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(1));
-	value4 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(1));
-	value5 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(1));
+	value0 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(ispif, 0));
+	value1 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(ispif, 0));
+	value2 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(ispif, 0));
+	value3 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(ispif, 1));
+	value4 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(ispif, 1));
+	value5 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(ispif, 1));
 
-	writel_relaxed(value0, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(0));
-	writel_relaxed(value1, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(0));
-	writel_relaxed(value2, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(0));
-	writel_relaxed(value3, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(1));
-	writel_relaxed(value4, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(1));
-	writel_relaxed(value5, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(1));
+	writel_relaxed(value0, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(ispif, 0));
+	writel_relaxed(value1, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(ispif, 0));
+	writel_relaxed(value2, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(ispif, 0));
+	writel_relaxed(value3, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(ispif, 1));
+	writel_relaxed(value4, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(ispif, 1));
+	writel_relaxed(value5, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(ispif, 1));
 
-	writel(0x1, ispif->base + ISPIF_IRQ_GLOBAL_CLEAR_CMD);
+	writel(0x1, ispif->base + ispif->regs->global_clear);
 
 	if ((value0 >> 27) & 0x1)
 		complete(&ispif->reset_complete[0]);
@@ -232,15 +285,15 @@ static irqreturn_t ispif_isr_8x16(int irq, void *dev)
 	struct camss *camss = ispif->camss;
 	u32 value0, value1, value2;
 
-	value0 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(0));
-	value1 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(0));
-	value2 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(0));
+	value0 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(ispif, 0));
+	value1 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(ispif, 0));
+	value2 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(ispif, 0));
 
-	writel_relaxed(value0, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(0));
-	writel_relaxed(value1, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(0));
-	writel_relaxed(value2, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(0));
+	writel_relaxed(value0, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(ispif, 0));
+	writel_relaxed(value1, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(ispif, 0));
+	writel_relaxed(value2, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(ispif, 0));
 
-	writel(0x1, ispif->base + ISPIF_IRQ_GLOBAL_CLEAR_CMD);
+	writel(0x1, ispif->base + ispif->regs->global_clear);
 
 	if ((value0 >> 27) & 0x1)
 		complete(&ispif->reset_complete[0]);
@@ -296,10 +349,12 @@ static int ispif_vfe_reset(struct ispif_device *ispif, u8 vfe_id)
 		ISPIF_RST_CMD_0_RDI_OUTPUT_1_MISR_RST |
 		ISPIF_RST_CMD_0_RDI_OUTPUT_2_MISR_RST;
 
-	if (vfe_id == 1)
-		writel_relaxed(val, ispif->base + ISPIF_RST_CMD_1);
-	else
-		writel_relaxed(val, ispif->base + ISPIF_RST_CMD_0);
+	/* Masked by default there */
+	if (camss->res->version == CAMSS_8064)
+		writel_relaxed(ISPIF_VFE_m_IRQ_STATUS_0_RESET_DONE,
+			       ispif->base + ISPIF_VFE_m_IRQ_MASK_0(ispif, vfe_id));
+
+	writel_relaxed(val, ispif->base + ispif->regs->rst_cmd[vfe_id]);
 
 	time = wait_for_completion_timeout(&ispif->reset_complete[vfe_id],
 		msecs_to_jiffies(ISPIF_RESET_TIMEOUT_MS));
@@ -411,6 +466,30 @@ exit:
 	return ret;
 }
 
+static struct clk *ispif_find_clk(struct ispif_device *ispif, const char *name)
+{
+	int i;
+
+	for (i = 0; i < ispif->nclocks; i++)
+		if (!strcmp(ispif->clock[i].name, name))
+			return ispif->clock[i].clk;
+
+	return NULL;
+}
+
+/* The muxes are in the clock controller */
+static int ispif_select_clk_parent(struct ispif_device *ispif,
+				   enum ispif_intf intf, u8 csid)
+{
+	static const char * const intf_clk[] = {
+		[PIX0] = "csi_pix", [RDI0] = "csi_rdi", [PIX1] = "csi_pix1",
+		[RDI1] = "csi_rdi1", [RDI2] = "csi_rdi2",
+	};
+
+	return clk_set_parent(ispif_find_clk(ispif, intf_clk[intf]),
+			      ispif_find_clk(ispif, csid ? "csi1" : "csi0"));
+}
+
 /*
  * ispif_select_clk_mux - Select clock for PIX/RDI interface
  * @ispif: ISPIF device
@@ -487,23 +566,23 @@ static int ispif_validate_intf_status(struct ispif_device *ispif,
 	switch (intf) {
 	case PIX0:
 		val = readl_relaxed(ispif->base +
-			ISPIF_VFE_m_PIX_INTF_n_STATUS(vfe, 0));
+			ISPIF_VFE_m_PIX_INTF_n_STATUS(ispif, vfe, 0));
 		break;
 	case RDI0:
 		val = readl_relaxed(ispif->base +
-			ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 0));
+			ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 0));
 		break;
 	case PIX1:
 		val = readl_relaxed(ispif->base +
-			ISPIF_VFE_m_PIX_INTF_n_STATUS(vfe, 1));
+			ISPIF_VFE_m_PIX_INTF_n_STATUS(ispif, vfe, 1));
 		break;
 	case RDI1:
 		val = readl_relaxed(ispif->base +
-			ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 1));
+			ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 1));
 		break;
 	case RDI2:
 		val = readl_relaxed(ispif->base +
-			ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 2));
+			ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 2));
 		break;
 	}
 
@@ -533,19 +612,19 @@ static int ispif_wait_for_stop(struct ispif_device *ispif,
 
 	switch (intf) {
 	case PIX0:
-		addr = ISPIF_VFE_m_PIX_INTF_n_STATUS(vfe, 0);
+		addr = ISPIF_VFE_m_PIX_INTF_n_STATUS(ispif, vfe, 0);
 		break;
 	case RDI0:
-		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 0);
+		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 0);
 		break;
 	case PIX1:
-		addr = ISPIF_VFE_m_PIX_INTF_n_STATUS(vfe, 1);
+		addr = ISPIF_VFE_m_PIX_INTF_n_STATUS(ispif, vfe, 1);
 		break;
 	case RDI1:
-		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 1);
+		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 1);
 		break;
 	case RDI2:
-		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 2);
+		addr = ISPIF_VFE_m_RDI_INTF_n_STATUS(ispif, vfe, 2);
 		break;
 	}
 
@@ -574,7 +653,7 @@ static void ispif_select_csid(struct ispif_device *ispif, enum ispif_intf intf,
 {
 	u32 val;
 
-	val = readl_relaxed(ispif->base + ISPIF_VFE_m_INTF_INPUT_SEL(vfe));
+	val = readl_relaxed(ispif->base + ISPIF_VFE_m_INTF_INPUT_SEL(ispif, vfe));
 	switch (intf) {
 	case PIX0:
 		val &= ~(BIT(1) | BIT(0));
@@ -603,7 +682,7 @@ static void ispif_select_csid(struct ispif_device *ispif, enum ispif_intf intf,
 		break;
 	}
 
-	writel(val, ispif->base + ISPIF_VFE_m_INTF_INPUT_SEL(vfe));
+	writel(val, ispif->base + ISPIF_VFE_m_INTF_INPUT_SEL(ispif, vfe));
 }
 
 /*
@@ -623,19 +702,19 @@ static void ispif_select_cid(struct ispif_device *ispif, enum ispif_intf intf,
 
 	switch (intf) {
 	case PIX0:
-		addr = ISPIF_VFE_m_PIX_INTF_n_CID_MASK(vfe, 0);
+		addr = ISPIF_VFE_m_PIX_INTF_n_CID_MASK(ispif, vfe, 0);
 		break;
 	case RDI0:
-		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(vfe, 0);
+		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(ispif, vfe, 0);
 		break;
 	case PIX1:
-		addr = ISPIF_VFE_m_PIX_INTF_n_CID_MASK(vfe, 1);
+		addr = ISPIF_VFE_m_PIX_INTF_n_CID_MASK(ispif, vfe, 1);
 		break;
 	case RDI1:
-		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(vfe, 1);
+		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(ispif, vfe, 1);
 		break;
 	case RDI2:
-		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(vfe, 2);
+		addr = ISPIF_VFE_m_RDI_INTF_n_CID_MASK(ispif, vfe, 2);
 		break;
 	}
 
@@ -662,53 +741,53 @@ static void ispif_config_irq(struct ispif_device *ispif, enum ispif_intf intf,
 
 	switch (intf) {
 	case PIX0:
-		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_0(vfe));
+		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_0(ispif, vfe));
 		val &= ~ISPIF_VFE_m_IRQ_MASK_0_PIX0_MASK;
 		if (enable)
 			val |= ISPIF_VFE_m_IRQ_MASK_0_PIX0_ENABLE;
-		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_0(vfe));
+		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_0(ispif, vfe));
 		writel_relaxed(ISPIF_VFE_m_IRQ_MASK_0_PIX0_ENABLE,
-			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(vfe));
+			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(ispif, vfe));
 		break;
 	case RDI0:
-		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_0(vfe));
+		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_0(ispif, vfe));
 		val &= ~ISPIF_VFE_m_IRQ_MASK_0_RDI0_MASK;
 		if (enable)
 			val |= ISPIF_VFE_m_IRQ_MASK_0_RDI0_ENABLE;
-		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_0(vfe));
+		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_0(ispif, vfe));
 		writel_relaxed(ISPIF_VFE_m_IRQ_MASK_0_RDI0_ENABLE,
-			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(vfe));
+			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(ispif, vfe));
 		break;
 	case PIX1:
-		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_1(vfe));
+		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_1(ispif, vfe));
 		val &= ~ISPIF_VFE_m_IRQ_MASK_1_PIX1_MASK;
 		if (enable)
 			val |= ISPIF_VFE_m_IRQ_MASK_1_PIX1_ENABLE;
-		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_1(vfe));
+		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_1(ispif, vfe));
 		writel_relaxed(ISPIF_VFE_m_IRQ_MASK_1_PIX1_ENABLE,
-			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(vfe));
+			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(ispif, vfe));
 		break;
 	case RDI1:
-		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_1(vfe));
+		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_1(ispif, vfe));
 		val &= ~ISPIF_VFE_m_IRQ_MASK_1_RDI1_MASK;
 		if (enable)
 			val |= ISPIF_VFE_m_IRQ_MASK_1_RDI1_ENABLE;
-		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_1(vfe));
+		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_1(ispif, vfe));
 		writel_relaxed(ISPIF_VFE_m_IRQ_MASK_1_RDI1_ENABLE,
-			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(vfe));
+			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(ispif, vfe));
 		break;
 	case RDI2:
-		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_2(vfe));
+		val = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_MASK_2(ispif, vfe));
 		val &= ~ISPIF_VFE_m_IRQ_MASK_2_RDI2_MASK;
 		if (enable)
 			val |= ISPIF_VFE_m_IRQ_MASK_2_RDI2_ENABLE;
-		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_2(vfe));
+		writel_relaxed(val, ispif->base + ISPIF_VFE_m_IRQ_MASK_2(ispif, vfe));
 		writel_relaxed(ISPIF_VFE_m_IRQ_MASK_2_RDI2_ENABLE,
-			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(vfe));
+			       ispif->base + ISPIF_VFE_m_IRQ_CLEAR_2(ispif, vfe));
 		break;
 	}
 
-	writel(0x1, ispif->base + ISPIF_IRQ_GLOBAL_CLEAR_CMD);
+	writel(0x1, ispif->base + ispif->regs->global_clear);
 }
 
 /*
@@ -778,14 +857,14 @@ static void ispif_set_intf_cmd(struct ispif_device *ispif, u8 cmd,
 		*val &= ~(0x3 << (vc * 2 + 8));
 		*val |= (cmd << (vc * 2 + 8));
 		wmb();
-		writel_relaxed(*val, ispif->base + ISPIF_VFE_m_INTF_CMD_1(vfe));
+		writel_relaxed(*val, ispif->base + ISPIF_VFE_m_INTF_CMD_1(ispif, vfe));
 		wmb();
 	} else {
 		val = &ispif->intf_cmd[vfe].cmd_0;
 		*val &= ~(0x3 << (vc * 2 + intf * 8));
 		*val |= (cmd << (vc * 2 + intf * 8));
 		wmb();
-		writel_relaxed(*val, ispif->base + ISPIF_VFE_m_INTF_CMD_0(vfe));
+		writel_relaxed(*val, ispif->base + ISPIF_VFE_m_INTF_CMD_0(ispif, vfe));
 		wmb();
 	}
 }
@@ -818,7 +897,15 @@ static int ispif_set_stream(struct v4l2_subdev *sd, int enable)
 		/* Config */
 
 		mutex_lock(&ispif->config_lock);
-		ispif_select_clk_mux(ispif, intf, csid, vfe, 1);
+		if (ispif->base_clk_mux) {
+			ispif_select_clk_mux(ispif, intf, csid, vfe, 1);
+		} else {
+			ret = ispif_select_clk_parent(ispif, intf, csid);
+			if (ret < 0) {
+				mutex_unlock(&ispif->config_lock);
+				return ret;
+			}
+		}
 
 		ret = ispif_validate_intf_status(ispif, intf, vfe);
 		if (ret < 0) {
@@ -857,7 +944,8 @@ static int ispif_set_stream(struct v4l2_subdev *sd, int enable)
 		ispif_config_irq(ispif, intf, vfe, 0);
 		ispif_select_cid(ispif, intf, cid, vfe, 0);
 		ispif_select_csid(ispif, intf, csid, vfe, 0);
-		ispif_select_clk_mux(ispif, intf, csid, vfe, 0);
+		if (ispif->base_clk_mux)
+			ispif_select_clk_mux(ispif, intf, csid, vfe, 0);
 	}
 
 	mutex_unlock(&ispif->config_lock);
@@ -1111,7 +1199,8 @@ int msm_ispif_subdev_init(struct camss *camss,
 	ispif->camss = camss;
 
 	/* Number of ISPIF lines - same as number of CSID hardware modules */
-	if (camss->res->version == CAMSS_8x16)
+	if (camss->res->version == CAMSS_8064 ||
+	    camss->res->version == CAMSS_8x16)
 		ispif->line_num = 2;
 	else if (camss->res->version == CAMSS_8x39)
 		ispif->line_num = 3;
@@ -1130,7 +1219,8 @@ int msm_ispif_subdev_init(struct camss *camss,
 		ispif->line[i].ispif = ispif;
 		ispif->line[i].id = i;
 
-		if (camss->res->version == CAMSS_8x16 ||
+		if (camss->res->version == CAMSS_8064 ||
+		    camss->res->version == CAMSS_8x16 ||
 		    camss->res->version == CAMSS_8x39) {
 			ispif->line[i].formats = ispif_formats_8x16;
 			ispif->line[i].nformats =
@@ -1152,9 +1242,14 @@ int msm_ispif_subdev_init(struct camss *camss,
 	if (IS_ERR(ispif->base))
 		return PTR_ERR(ispif->base);
 
-	ispif->base_clk_mux = devm_platform_ioremap_resource_byname(pdev, res->reg[1]);
-	if (IS_ERR(ispif->base_clk_mux))
-		return PTR_ERR(ispif->base_clk_mux);
+	if (camss->res->version == CAMSS_8064) {
+		ispif->regs = &ispif_regs_8064;
+	} else {
+		ispif->regs = &ispif_regs_8x16;
+		ispif->base_clk_mux = devm_platform_ioremap_resource_byname(pdev, res->reg[1]);
+		if (IS_ERR(ispif->base_clk_mux))
+			return PTR_ERR(ispif->base_clk_mux);
+	}
 
 	/* Interrupt */
 
@@ -1165,7 +1260,8 @@ int msm_ispif_subdev_init(struct camss *camss,
 	ispif->irq = ret;
 	snprintf(ispif->irq_name, sizeof(ispif->irq_name), "%s_%s",
 		 dev_name(dev), MSM_ISPIF_NAME);
-	if (camss->res->version == CAMSS_8x16 ||
+	if (camss->res->version == CAMSS_8064 ||
+	    camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39)
 		ret = devm_request_irq(dev, ispif->irq, ispif_isr_8x16,
 			       IRQF_TRIGGER_RISING, ispif->irq_name, ispif);
@@ -1195,6 +1291,7 @@ int msm_ispif_subdev_init(struct camss *camss,
 	for (i = 0; i < ispif->nclocks; i++) {
 		struct camss_clock *clock = &ispif->clock[i];
 
+		clock->name = res->clock[i];
 		clock->clk = devm_clk_get(dev, res->clock[i]);
 		if (IS_ERR(clock->clk))
 			return PTR_ERR(clock->clk);

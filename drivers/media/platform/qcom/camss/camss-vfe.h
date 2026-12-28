@@ -74,6 +74,11 @@ struct vfe_output {
 		struct {
 			int active_num;
 		} gen2;
+		struct {
+			void *scratch;
+			dma_addr_t scratch_addr;
+			size_t scratch_size;
+		} v3;
 	};
 	enum vfe_output_state state;
 	unsigned int sequence;
@@ -169,6 +174,7 @@ struct vfe_device {
 	struct camss_video_ops video_ops;
 	struct device *genpd;
 	struct device_link *genpd_link;
+	struct work_struct recover_work;
 };
 
 struct camss_subdev_resources;
@@ -241,6 +247,7 @@ extern const struct camss_formats vfe_formats_pix_8x96;
 extern const struct camss_formats vfe_formats_rdi_845;
 extern const struct camss_formats vfe_formats_pix_845;
 
+extern const struct vfe_hw_ops vfe_ops_3_3;
 extern const struct vfe_hw_ops vfe_ops_4_1;
 extern const struct vfe_hw_ops vfe_ops_4_7;
 extern const struct vfe_hw_ops vfe_ops_4_8;

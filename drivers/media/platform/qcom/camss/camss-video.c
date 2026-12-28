@@ -13,6 +13,7 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-mc.h>
+#include <media/videobuf2-dma-contig.h>
 #include <media/videobuf2-dma-sg.h>
 
 #include "camss-video.h"
@@ -158,6 +159,11 @@ static int video_buf_init(struct vb2_buffer *vb)
 	unsigned int i;
 
 	for (i = 0; i < format->num_planes; i++) {
+		if (vb->vb2_queue->mem_ops == &vb2_dma_contig_memops) {
+			buffer->addr[i] = vb2_dma_contig_plane_dma_addr(vb, i);
+			continue;
+		}
+
 		sgt = vb2_dma_sg_plane_desc(vb, i);
 		if (!sgt)
 			return -EFAULT;
@@ -723,10 +729,21 @@ int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,
 
 	q = &video->vb2_q;
 	q->drv_priv = video;
-	q->mem_ops = &vb2_dma_sg_memops;
+	q->io_modes = VB2_DMABUF | VB2_MMAP;
+	/*
+	 * The VFE only takes one address for a buffer. The buffers of the
+	 * largest pictures do not fit into the vmalloc area more than twice,
+	 * and only read() would need them there.
+	 */
+	if (video->camss->res->version == CAMSS_8064) {
+		q->mem_ops = &vb2_dma_contig_memops;
+		q->dma_attrs = DMA_ATTR_NO_KERNEL_MAPPING;
+	} else {
+		q->mem_ops = &vb2_dma_sg_memops;
+		q->io_modes |= VB2_READ;
+	}
 	q->ops = &msm_video_vb2_q_ops;
 	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-	q->io_modes = VB2_DMABUF | VB2_MMAP | VB2_READ;
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
 	q->buf_struct_size = sizeof(struct camss_buffer);
 	q->dev = video->camss->dev;
@@ -755,7 +772,9 @@ int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,
 
 	vdev->fops = &msm_vid_fops;
 	vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_STREAMING
-			  | V4L2_CAP_READWRITE | V4L2_CAP_IO_MC;
+			  | V4L2_CAP_IO_MC;
+	if (q->io_modes & VB2_READ)
+		vdev->device_caps |= V4L2_CAP_READWRITE;
 	vdev->ioctl_ops = &msm_vid_ioctl_ops;
 	vdev->release = msm_video_release;
 	vdev->v4l2_dev = v4l2_dev;

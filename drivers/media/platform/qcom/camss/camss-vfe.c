@@ -289,6 +289,8 @@ static u32 vfe_src_pad_code(struct vfe_line *line, u32 sink_code,
 	struct vfe_device *vfe = to_vfe(line);
 
 	switch (vfe->camss->res->version) {
+	case CAMSS_8064:
+		return index ? 0 : sink_code;
 	case CAMSS_8x16:
 	case CAMSS_8x39:
 	case CAMSS_8x53:
