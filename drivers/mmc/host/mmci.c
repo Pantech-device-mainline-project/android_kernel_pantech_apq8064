@@ -830,6 +830,8 @@ out_ret_state:
  * This assumes that you have a generic DMA device interface,
  * no custom DMA interfaces are supported.
  */
+static void mmci_data_end(struct mmci_host *host, struct mmc_data *data);
+
 #ifdef CONFIG_DMA_ENGINE
 struct mmci_dmae_next {
 	struct dma_async_tx_descriptor *desc;
@@ -841,6 +843,8 @@ struct mmci_dmae_priv {
 	struct dma_chan	*rx_channel;
 	struct dma_chan	*tx_channel;
 	struct dma_async_tx_descriptor	*desc_current;
+	dma_cookie_t	cookie;
+	bool		dataend;
 	struct mmci_dmae_next next_data;
 };
 
@@ -1106,13 +1110,58 @@ int mmci_dmae_prep_data(struct mmci_host *host,
 				    &dmae->desc_current);
 }
 
+static bool mmci_dmae_complete(struct mmci_dmae_priv *dmae)
+{
+	return dma_async_is_tx_complete(dmae->cur, dmae->cookie, NULL, NULL) ==
+	       DMA_COMPLETE;
+}
+
+/*
+ * The FIFO of the Qualcomm variant is emptied by the DML, that hands the data
+ * to the BAM. The end of the data and an empty FIFO do not mean that all of it
+ * is in the memory: if the data path is stopped at this point, the last word
+ * can be lost. Wait for the DMA engine as well, whichever comes last ends the
+ * request.
+ */
+static bool mmci_dmae_defer_dataend(struct mmci_host *host)
+{
+	struct mmci_dmae_priv *dmae = host->dma_priv;
+
+	if (!host->variant->qcom_dml || !dma_inprogress(host) ||
+	    mmci_dmae_complete(dmae))
+		return false;
+
+	dmae->dataend = true;
+	return true;
+}
+
+static void mmci_dmae_callback(void *param)
+{
+	struct mmci_host *host = param;
+	struct mmci_dmae_priv *dmae = host->dma_priv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&host->lock, flags);
+	/* It may be the late callback of a transfer that was terminated */
+	if (dma_inprogress(host) && dmae->dataend && mmci_dmae_complete(dmae))
+		mmci_data_end(host, host->data);
+	spin_unlock_irqrestore(&host->lock, flags);
+}
+
 int mmci_dmae_start(struct mmci_host *host, unsigned int *datactrl)
 {
 	struct mmci_dmae_priv *dmae = host->dma_priv;
 	int ret;
 
+	if (host->variant->qcom_dml) {
+		dmae->desc_current->callback = mmci_dmae_callback;
+		dmae->desc_current->callback_param = host;
+	}
+
 	host->dma_in_progress = true;
-	ret = dma_submit_error(dmaengine_submit(dmae->desc_current));
+	dmae->dataend = false;
+	dmae->cookie = dmaengine_submit(dmae->desc_current);
+	ret = dma_submit_error(dmae->cookie);
 	if (ret < 0) {
 		host->dma_in_progress = false;
 		return ret;
@@ -1188,6 +1237,11 @@ static struct mmci_host_ops mmci_variant_ops = {
 static struct mmci_host_ops mmci_variant_ops = {
 	.get_datactrl_cfg = mmci_get_dctrl_cfg,
 };
+
+static bool mmci_dmae_defer_dataend(struct mmci_host *host)
+{
+	return false;
+}
 #endif
 
 static void mmci_variant_init(struct mmci_host *host)
@@ -1387,6 +1441,28 @@ static void mmci_stop_command(struct mmci_host *host)
 	mmci_start_command(host, &host->stop_abort, 0);
 }
 
+static void mmci_data_end(struct mmci_host *host, struct mmc_data *data)
+{
+	mmci_dma_finalize(host, data);
+
+	mmci_stop_data(host);
+
+	if (!data->error)
+		/* The error clause is handled above, success! */
+		data->bytes_xfered = data->blksz * data->blocks;
+
+	if (!data->stop) {
+		if (host->variant->cmdreg_stop && data->error)
+			mmci_stop_command(host);
+		else
+			mmci_request_end(host, data->mrq);
+	} else if (host->mrq->sbc && !data->error) {
+		mmci_request_end(host, data->mrq);
+	} else {
+		mmci_start_command(host, data->stop, 0);
+	}
+}
+
 static void
 mmci_data_irq(struct mmci_host *host, struct mmc_data *data,
 	      unsigned int status)
@@ -1448,26 +1524,9 @@ mmci_data_irq(struct mmci_host *host, struct mmc_data *data,
 	if (status & MCI_DATABLOCKEND)
 		dev_err(mmc_dev(host->mmc), "stray MCI_DATABLOCKEND interrupt\n");
 
-	if (status & MCI_DATAEND || data->error) {
-		mmci_dma_finalize(host, data);
-
-		mmci_stop_data(host);
-
-		if (!data->error)
-			/* The error clause is handled above, success! */
-			data->bytes_xfered = data->blksz * data->blocks;
-
-		if (!data->stop) {
-			if (host->variant->cmdreg_stop && data->error)
-				mmci_stop_command(host);
-			else
-				mmci_request_end(host, data->mrq);
-		} else if (host->mrq->sbc && !data->error) {
-			mmci_request_end(host, data->mrq);
-		} else {
-			mmci_start_command(host, data->stop, 0);
-		}
-	}
+	if (data->error ||
+	    (status & MCI_DATAEND && !mmci_dmae_defer_dataend(host)))
+		mmci_data_end(host, data);
 }
 
 static void
