@@ -868,7 +868,14 @@ struct platform_device *ci_hdrc_add_device(struct device *dev,
 	if (ret)
 		return ERR_PTR(ret);
 
-	id = ida_alloc(&ci_ida, GFP_KERNEL);
+	/* The name of a controller must not depend on the order of the probes */
+	id = of_alias_get_id(dev->of_node, "usb");
+	if (id >= 0)
+		id = ida_alloc_range(&ci_ida, id, id, GFP_KERNEL);
+	else
+		id = ida_alloc_min(&ci_ida,
+				   max(of_alias_get_highest_id("usb") + 1, 0),
+				   GFP_KERNEL);
 	if (id < 0)
 		return ERR_PTR(id);
 
