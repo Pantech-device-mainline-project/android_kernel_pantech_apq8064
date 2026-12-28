@@ -776,7 +776,7 @@
 		compatible = "simple-bus";
 
 		tlmm_pinmux: pinctrl@800000 {
-			compatible = "qcom,apq8064-pinctrl";
+			compatible = "qcom,apq8064-pinctrl", "syscon";
 			reg = <0x800000 0x4000>;
 
 			gpio-controller;
@@ -1334,6 +1334,41 @@
 					clock-names = "sleep", "ref";
 					resets = <&usb1 0>;
 					reset-names = "por";
+					#phy-cells = <0>;
+				};
+			};
+		};
+
+		usb_hsic: usb@12510000 {
+			compatible = "qcom,ci-hdrc";
+			reg = <0x12510000 0x200>,
+			      <0x12510200 0x200>;
+			interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&gcc USB_HSIC_SYSTEM_CLK>,
+				 <&gcc USB_HSIC_H_CLK>,
+				 <&gcc USB_HSIC_XCVR_FS_CLK>;
+			clock-names = "core", "iface", "fs";
+			assigned-clocks = <&gcc USB_HSIC_XCVR_FS_CLK>;
+			assigned-clock-rates = <60000000>;
+			resets = <&gcc USB_HSIC_RESET>;
+			reset-names = "core";
+			phy_type = "ulpi";
+			dr_mode = "host";
+			ahb-burst-config = <0>;
+			phys = <&usb_hsic_phy>;
+			phy-names = "usb-phy";
+			status = "disabled";
+			#reset-cells = <1>;
+
+			ulpi {
+				usb_hsic_phy: phy {
+					compatible = "qcom,usb-hsic-phy-apq8064",
+						     "qcom,usb-hsic-phy";
+					clocks = <&gcc USB_HSIC_HSIC_CLK>,
+						 <&gcc USB_HSIC_HSIO_CAL_CLK>,
+						 <&sleep_clk>;
+					clock-names = "phy", "cal", "cal_sleep";
+					qcom,pads = <&tlmm_pinmux>;
 					#phy-cells = <0>;
 				};
 			};
