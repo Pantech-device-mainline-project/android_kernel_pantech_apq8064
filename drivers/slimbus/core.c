@@ -79,6 +79,12 @@ static int slim_device_probe(struct device *dev)
 	ret = slim_get_logical_addr(sbdev);
 	if (!ret) {
 		slim_device_update_status(sbdev, SLIM_DEVICE_STATUS_UP);
+	} else if (!sbdev->ctrl->get_laddr && sbdrv->device_status) {
+		/*
+		 * The controller cannot ask for the address: the device gets
+		 * one as it reports present, which the driver then hears of.
+		 */
+		ret = 0;
 	} else {
 		dev_err(&sbdev->dev, "Failed to get logical address\n");
 		ret = -EPROBE_DEFER;
@@ -459,7 +465,12 @@ static int slim_device_alloc_laddr(struct slim_device *sbdev,
 	sbdev->is_laddr_valid = true;
 	mutex_unlock(&ctrl->lock);
 
+	/* Not while the driver of the device comes or goes */
+	if (report_present)
+		device_lock(&sbdev->dev);
 	slim_device_update_status(sbdev, SLIM_DEVICE_STATUS_UP);
+	if (report_present)
+		device_unlock(&sbdev->dev);
 
 	dev_dbg(ctrl->dev, "setting slimbus l-addr:%x, ea:%x,%x,%x,%x\n",
 		laddr, sbdev->e_addr.manf_id, sbdev->e_addr.prod_code,
