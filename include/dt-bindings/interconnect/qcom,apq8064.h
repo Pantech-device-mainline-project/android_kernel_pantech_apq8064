@@ -15,5 +15,7 @@
 #define MMFAB_MAS_MDP_PORT0		0
 #define MMFAB_MAS_GRAPHICS_3D		1
 #define MMFAB_SLV_AFAB			2
+#define MMFAB_MAS_VIDEO_ENC		3
+#define MMFAB_MAS_VIDEO_DEC		4
 
 #endif
