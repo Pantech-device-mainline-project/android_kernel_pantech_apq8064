@@ -228,6 +228,7 @@ static struct clk_branch camclk0_clk = {
 			},
 			.num_parents = 1,
 			.ops = &clk_branch_ops,
+			.flags = CLK_SET_RATE_PARENT,
 		},
 	},
 
@@ -279,6 +280,7 @@ static struct clk_branch camclk1_clk = {
 			},
 			.num_parents = 1,
 			.ops = &clk_branch_ops,
+			.flags = CLK_SET_RATE_PARENT,
 		},
 	},
 
@@ -330,6 +332,7 @@ static struct clk_branch camclk2_clk = {
 			},
 			.num_parents = 1,
 			.ops = &clk_branch_ops,
+			.flags = CLK_SET_RATE_PARENT,
 		},
 	},
 
