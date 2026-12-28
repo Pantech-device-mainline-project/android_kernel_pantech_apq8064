@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Peripheral Image Loader for the Hexagon v4 of the low power audio subsystem
- * of the MSM8960 family
+ * and for the sensor processor (DSPS) of the MSM8960 family
  *
  * Copyright (c) 2010-2013, The Linux Foundation. All rights reserved.
  */
@@ -13,6 +13,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
@@ -24,17 +25,30 @@
 #include "qcom_common.h"
 #include "remoteproc_internal.h"
 
-#define Q6V4_PAS_ID			1
-#define Q6V4_CRASH_REASON_SMEM		423
-#define Q6V4_FIRMWARE_NAME		"q6.mdt"
+#define Q6V4_MAX_TCMS			3
 
 /* The core needs two steps to ramp up */
 #define Q6V4_VDD_RETENTION		743750
 #define Q6V4_VDD_NOMINAL		1050000
 
+struct q6v4_data {
+	const char *firmware_name;
+	int pas_id;
+	unsigned int crash_reason_smem;
+	unsigned int num_tcms;
+	bool has_vdd;
+};
+
+struct q6v4_tcm {
+	void __iomem *base;
+	phys_addr_t phys;
+	size_t size;
+};
+
 struct qcom_q6v4 {
 	struct device *dev;
 	struct rproc *rproc;
+	const struct q6v4_data *data;
 
 	struct regulator *vdd;
 
@@ -42,15 +56,16 @@ struct qcom_q6v4 {
 	size_t mem_size;
 	void __iomem *mem;
 
-	void __iomem *tcm;
-	phys_addr_t tcm_phys;
-	size_t tcm_size;
+	struct q6v4_tcm tcms[Q6V4_MAX_TCMS];
 
 	struct qcom_rproc_subdev smd_subdev;
 };
 
 static void __iomem *q6v4_segment_to_va(struct qcom_q6v4 *q6, const struct elf32_phdr *phdr)
 {
+	const struct q6v4_tcm *tcm;
+	unsigned int i;
+
 	if (phdr->p_filesz > phdr->p_memsz)
 		return NULL;
 
@@ -58,16 +73,20 @@ static void __iomem *q6v4_segment_to_va(struct qcom_q6v4 *q6, const struct elf32
 	    phdr->p_paddr - q6->mem_phys <= q6->mem_size - phdr->p_memsz)
 		return q6->mem + (phdr->p_paddr - q6->mem_phys);
 
-	if (phdr->p_paddr >= q6->tcm_phys && phdr->p_memsz <= q6->tcm_size &&
-	    phdr->p_paddr - q6->tcm_phys <= q6->tcm_size - phdr->p_memsz)
-		return q6->tcm + (phdr->p_paddr - q6->tcm_phys);
+	for (i = 0; i < q6->data->num_tcms; i++) {
+		tcm = &q6->tcms[i];
+
+		if (phdr->p_paddr >= tcm->phys && phdr->p_memsz <= tcm->size &&
+		    phdr->p_paddr - tcm->phys <= tcm->size - phdr->p_memsz)
+			return tcm->base + (phdr->p_paddr - tcm->phys);
+	}
 
 	return NULL;
 }
 
 /*
- * One of the segments is in the TCM of the Hexagon, that is out of the memory
- * region. The common loader only knows about a single region.
+ * Some of the segments are in the TCM of the processor, that is out of the
+ * memory region. The common loader only knows about a single region.
  */
 static int q6v4_load(struct rproc *rproc, const struct firmware *fw)
 {
@@ -85,7 +104,7 @@ static int q6v4_load(struct rproc *rproc, const struct firmware *fw)
 	if (IS_ERR(metadata))
 		return PTR_ERR(metadata);
 
-	ret = qcom_pas_init_image(Q6V4_PAS_ID, metadata, len, NULL);
+	ret = qcom_pas_init_image(q6->data->pas_id, metadata, len, NULL);
 	kfree(metadata);
 	if (ret)
 		return dev_err_probe(q6->dev, ret, "invalid firmware metadata\n");
@@ -135,10 +154,12 @@ static int q6v4_load(struct rproc *rproc, const struct firmware *fw)
 	return 0;
 }
 
-static int q6v4_start(struct rproc *rproc)
+static int q6v4_enable_vdd(struct qcom_q6v4 *q6)
 {
-	struct qcom_q6v4 *q6 = rproc->priv;
 	int ret;
+
+	if (!q6->vdd)
+		return 0;
 
 	ret = regulator_set_voltage(q6->vdd, Q6V4_VDD_RETENTION, Q6V4_VDD_NOMINAL);
 	if (ret)
@@ -152,18 +173,31 @@ static int q6v4_start(struct rproc *rproc)
 
 	ret = regulator_set_voltage(q6->vdd, Q6V4_VDD_NOMINAL, Q6V4_VDD_NOMINAL);
 	if (ret)
-		goto disable_vdd;
+		regulator_disable(q6->vdd);
 
-	ret = qcom_pas_auth_and_reset(Q6V4_PAS_ID);
+	return ret;
+}
+
+static void q6v4_disable_vdd(struct qcom_q6v4 *q6)
+{
+	if (q6->vdd)
+		regulator_disable(q6->vdd);
+}
+
+static int q6v4_start(struct rproc *rproc)
+{
+	struct qcom_q6v4 *q6 = rproc->priv;
+	int ret;
+
+	ret = q6v4_enable_vdd(q6);
+	if (ret)
+		return ret;
+
+	ret = qcom_pas_auth_and_reset(q6->data->pas_id);
 	if (ret) {
 		dev_err(q6->dev, "failed to authenticate image and release reset\n");
-		goto disable_vdd;
+		q6v4_disable_vdd(q6);
 	}
-
-	return 0;
-
-disable_vdd:
-	regulator_disable(q6->vdd);
 
 	return ret;
 }
@@ -173,13 +207,15 @@ static int q6v4_stop(struct rproc *rproc)
 	struct qcom_q6v4 *q6 = rproc->priv;
 	int ret;
 
-	ret = qcom_pas_shutdown(Q6V4_PAS_ID);
+	ret = qcom_pas_shutdown(q6->data->pas_id);
 	if (ret) {
 		dev_err(q6->dev, "failed to shutdown: %d\n", ret);
 		return ret;
 	}
 
-	return regulator_disable(q6->vdd);
+	q6v4_disable_vdd(q6);
+
+	return 0;
 }
 
 static const struct rproc_ops q6v4_ops = {
@@ -203,7 +239,7 @@ static irqreturn_t q6v4_fatal_interrupt(int irq, void *data)
 	size_t len;
 	char *msg;
 
-	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, Q6V4_CRASH_REASON_SMEM, &len);
+	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, q6->data->crash_reason_smem, &len);
 	if (!IS_ERR(msg) && len > 0 && msg[0])
 		dev_err(q6->dev, "fatal error received: %.*s\n", (int)len, msg);
 
@@ -227,19 +263,26 @@ static int q6v4_request_irq(struct qcom_q6v4 *q6, struct platform_device *pdev,
 
 static int q6v4_probe(struct platform_device *pdev)
 {
-	const char *fw_name = Q6V4_FIRMWARE_NAME;
 	struct device *dev = &pdev->dev;
-	struct resource *tcm, mem;
+	const struct q6v4_data *data;
+	struct resource *res, mem;
+	const char *fw_name;
 	struct qcom_q6v4 *q6;
 	struct rproc *rproc;
+	unsigned int i;
 	int ret;
+
+	data = of_device_get_match_data(dev);
+	if (!data)
+		return -EINVAL;
 
 	if (!qcom_pas_is_available())
 		return -EPROBE_DEFER;
 
-	if (!qcom_pas_supported(Q6V4_PAS_ID))
+	if (!qcom_pas_supported(data->pas_id))
 		return dev_err_probe(dev, -ENXIO, "PAS is not available\n");
 
+	fw_name = data->firmware_name;
 	ret = of_property_read_string(dev->of_node, "firmware-name", &fw_name);
 	if (ret < 0 && ret != -EINVAL)
 		return ret;
@@ -251,6 +294,7 @@ static int q6v4_probe(struct platform_device *pdev)
 	q6 = rproc->priv;
 	q6->dev = dev;
 	q6->rproc = rproc;
+	q6->data = data;
 	platform_set_drvdata(pdev, q6);
 
 	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &mem);
@@ -263,15 +307,19 @@ static int q6v4_probe(struct platform_device *pdev)
 	if (!q6->mem)
 		return -ENOMEM;
 
-	q6->tcm = devm_platform_get_and_ioremap_resource(pdev, 0, &tcm);
-	if (IS_ERR(q6->tcm))
-		return PTR_ERR(q6->tcm);
-	q6->tcm_phys = tcm->start;
-	q6->tcm_size = resource_size(tcm);
+	for (i = 0; i < data->num_tcms; i++) {
+		q6->tcms[i].base = devm_platform_get_and_ioremap_resource(pdev, i, &res);
+		if (IS_ERR(q6->tcms[i].base))
+			return PTR_ERR(q6->tcms[i].base);
+		q6->tcms[i].phys = res->start;
+		q6->tcms[i].size = resource_size(res);
+	}
 
-	q6->vdd = devm_regulator_get(dev, "vdd");
-	if (IS_ERR(q6->vdd))
-		return dev_err_probe(dev, PTR_ERR(q6->vdd), "no supply\n");
+	if (data->has_vdd) {
+		q6->vdd = devm_regulator_get(dev, "vdd");
+		if (IS_ERR(q6->vdd))
+			return dev_err_probe(dev, PTR_ERR(q6->vdd), "no supply\n");
+	}
 
 	ret = q6v4_request_irq(q6, pdev, "wdog", q6v4_wdog_interrupt);
 	if (ret)
@@ -298,8 +346,24 @@ static void q6v4_remove(struct platform_device *pdev)
 	qcom_remove_smd_subdev(q6->rproc, &q6->smd_subdev);
 }
 
+static const struct q6v4_data apq8064_lpass_data = {
+	.firmware_name = "q6.mdt",
+	.pas_id = 1,
+	.crash_reason_smem = 423,
+	.num_tcms = 1,
+	.has_vdd = true,
+};
+
+static const struct q6v4_data apq8064_dsps_data = {
+	.firmware_name = "dsps.mdt",
+	.pas_id = 2,
+	.crash_reason_smem = 424,
+	.num_tcms = 3,
+};
+
 static const struct of_device_id q6v4_of_match[] = {
-	{ .compatible = "qcom,apq8064-lpass-pil" },
+	{ .compatible = "qcom,apq8064-dsps-pil", .data = &apq8064_dsps_data },
+	{ .compatible = "qcom,apq8064-lpass-pil", .data = &apq8064_lpass_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, q6v4_of_match);
