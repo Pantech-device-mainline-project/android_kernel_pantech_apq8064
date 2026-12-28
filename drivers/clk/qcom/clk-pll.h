@@ -59,7 +59,7 @@ extern const struct clk_ops clk_pll_sr2_ops;
 #define to_clk_pll(_hw) container_of(to_clk_regmap(_hw), struct clk_pll, clkr)
 
 struct pll_config {
-	u16 l;
+	u32 l;
 	u32 m;
 	u32 n;
 	u32 vco_val;

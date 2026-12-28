@@ -273,6 +273,21 @@ static struct clk_pll pll14 = {
 	},
 };
 
+/* 480 MHz from the 27 MHz PXO, the upper bits of L are analog settings */
+static const struct pll_config pll14_config = {
+	.l = (0x620 << 7) | 0x11,
+	.m = 0x7,
+	.n = 0x9,
+	.vco_val = 0x0,
+	.vco_mask = GENMASK(17, 16),
+	.pre_div_val = 0x0,
+	.pre_div_mask = BIT(19),
+	.post_div_val = 0x0,
+	.post_div_mask = GENMASK(21, 20),
+	.mn_ena_mask = BIT(22),
+	.main_output_mask = BIT(23),
+};
+
 static struct clk_regmap pll14_vote = {
 	.enable_reg = 0x34c0,
 	.enable_mask = BIT(14),
@@ -3736,6 +3751,8 @@ static int gcc_msm8960_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct platform_device *tsens;
 	const struct qcom_cc_desc *desc = device_get_match_data(dev);
+	struct regmap *regmap;
+	u32 val;
 	int ret;
 
 	ret = qcom_cc_register_board_clk(dev, "cxo_board", "cxo", 19200000);
@@ -3753,6 +3770,13 @@ static int gcc_msm8960_probe(struct platform_device *pdev)
 	if (desc == &gcc_apq8064_desc) {
 		hfpll1.d = &hfpll1_8064_data;
 		hfpll_l2.d = &hfpll_l2_8064_data;
+
+		/* Not every boot loader sets up the PLL of the HSIC ports */
+		regmap = dev_get_regmap(dev, NULL);
+		regmap_read(regmap, pll14.status_reg, &val);
+		if (!(val & BIT(pll14.status_bit)))
+			clk_pll_configure_sr(&pll14, regmap, &pll14_config,
+					     true);
 	}
 
 	if (of_get_available_child_count(pdev->dev.of_node) != 0)
