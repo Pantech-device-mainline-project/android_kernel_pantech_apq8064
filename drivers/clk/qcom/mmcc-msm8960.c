@@ -11,6 +11,7 @@
 #include <linux/module.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/pm_domain.h>
 #include <linux/regmap.h>
 
 #include <dt-bindings/clock/qcom,mmcc-msm8960.h>
@@ -3150,6 +3151,162 @@ static const struct qcom_cc_desc mmcc_apq8064_desc = {
 	.num_resets = ARRAY_SIZE(mmcc_apq8064_resets),
 };
 
+/*
+ * The power switch of the VFE. It has to be toggled with the resets of the
+ * block asserted, and these only propagate while its clocks run.
+ */
+#define VFE_GFS_CTL			0x0198
+#define GFS_CTL_CLAMP			BIT(5)
+#define GFS_CTL_ENABLE			BIT(8)
+
+struct mmcc_footswitch {
+	struct generic_pm_domain pd;
+	struct regmap *regmap;
+};
+
+#define to_mmcc_footswitch(_pd) container_of(_pd, struct mmcc_footswitch, pd)
+
+static struct clk_hw * const vfe_fs_clks[] = {
+	&vfe_clk.clkr.hw,
+	&vfe_ahb_clk.clkr.hw,
+	&vfe_axi_clk.clkr.hw,
+};
+
+static const unsigned int vfe_fs_resets[] = {
+	VFE_RESET, VFE_AHB_RESET, VFE_AXI_RESET,
+};
+
+static int vfe_fs_enable_clocks(void)
+{
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(vfe_fs_clks); i++) {
+		ret = clk_prepare_enable(vfe_fs_clks[i]->clk);
+		if (ret)
+			goto err;
+	}
+
+	return 0;
+
+err:
+	while (--i >= 0)
+		clk_disable_unprepare(vfe_fs_clks[i]->clk);
+
+	return ret;
+}
+
+static void vfe_fs_disable_clocks(void)
+{
+	int i;
+
+	for (i = ARRAY_SIZE(vfe_fs_clks) - 1; i >= 0; i--)
+		clk_disable_unprepare(vfe_fs_clks[i]->clk);
+}
+
+static void vfe_fs_reset(struct mmcc_footswitch *fs, bool assert)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(vfe_fs_resets); i++) {
+		const struct qcom_reset_map *map = &mmcc_apq8064_resets[vfe_fs_resets[i]];
+
+		regmap_update_bits(fs->regmap, map->reg, BIT(map->bit),
+				   assert ? BIT(map->bit) : 0);
+	}
+
+	/* Let the synchronous resets propagate */
+	udelay(1);
+}
+
+static int vfe_fs_power_on(struct generic_pm_domain *pd)
+{
+	struct mmcc_footswitch *fs = to_mmcc_footswitch(pd);
+	int ret;
+
+	ret = vfe_fs_enable_clocks();
+	if (ret)
+		return ret;
+
+	vfe_fs_reset(fs, true);
+
+	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_ENABLE, GFS_CTL_ENABLE);
+	/* Let the rail charge */
+	udelay(2);
+	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_CLAMP, 0);
+
+	vfe_fs_reset(fs, false);
+	vfe_fs_disable_clocks();
+
+	return 0;
+}
+
+static int vfe_fs_power_off(struct generic_pm_domain *pd)
+{
+	struct mmcc_footswitch *fs = to_mmcc_footswitch(pd);
+	int ret;
+
+	ret = vfe_fs_enable_clocks();
+	if (ret)
+		return ret;
+
+	vfe_fs_reset(fs, true);
+	vfe_fs_disable_clocks();
+
+	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_CLAMP, GFS_CTL_CLAMP);
+	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_ENABLE, 0);
+
+	return 0;
+}
+
+static struct mmcc_footswitch vfe_fs = {
+	.pd = {
+		.name = "vfe",
+		.power_on = vfe_fs_power_on,
+		.power_off = vfe_fs_power_off,
+	},
+};
+
+static struct generic_pm_domain *mmcc_apq8064_domains[] = {
+	[VFE_GDSC] = &vfe_fs.pd,
+};
+
+static struct genpd_onecell_data mmcc_apq8064_genpd = {
+	.domains = mmcc_apq8064_domains,
+	.num_domains = ARRAY_SIZE(mmcc_apq8064_domains),
+};
+
+static void mmcc_apq8064_remove_domains(void *data)
+{
+	struct device *dev = data;
+
+	of_genpd_del_provider(dev->of_node);
+	pm_genpd_remove(&vfe_fs.pd);
+}
+
+static int mmcc_apq8064_add_domains(struct device *dev, struct regmap *regmap)
+{
+	u32 val;
+	int ret;
+
+	ret = regmap_read(regmap, VFE_GFS_CTL, &val);
+	if (ret)
+		return ret;
+
+	vfe_fs.regmap = regmap;
+	ret = pm_genpd_init(&vfe_fs.pd, NULL,
+			    (val & (GFS_CTL_ENABLE | GFS_CTL_CLAMP)) != GFS_CTL_ENABLE);
+	if (ret)
+		return ret;
+
+	ret = of_genpd_add_provider_onecell(dev->of_node, &mmcc_apq8064_genpd);
+	if (ret) {
+		pm_genpd_remove(&vfe_fs.pd);
+		return ret;
+	}
+
+	return devm_add_action_or_reset(dev, mmcc_apq8064_remove_domains, dev);
+}
+
 static const struct of_device_id mmcc_msm8960_match_table[] = {
 	{ .compatible = "qcom,mmcc-msm8960", .data = &mmcc_msm8960_desc },
 	{ .compatible = "qcom,mmcc-apq8064", .data = &mmcc_apq8064_desc },
@@ -3162,6 +3319,7 @@ static int mmcc_msm8960_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	struct device *dev = &pdev->dev;
 	const struct qcom_cc_desc *desc = device_get_match_data(dev);
+	int ret;
 
 	if (desc == &mmcc_apq8064_desc) {
 		gfx3d_src.freq_tbl = clk_tbl_gfx3d_8064;
@@ -3177,7 +3335,14 @@ static int mmcc_msm8960_probe(struct platform_device *pdev)
 	if (desc == &mmcc_apq8064_desc)
 		clk_pll_configure_sr(&pll15, regmap, &pll15_config, false);
 
-	return qcom_cc_really_probe(&pdev->dev, desc, regmap);
+	ret = qcom_cc_really_probe(&pdev->dev, desc, regmap);
+	if (ret)
+		return ret;
+
+	if (desc == &mmcc_apq8064_desc)
+		return mmcc_apq8064_add_domains(dev, regmap);
+
+	return 0;
 }
 
 static struct platform_driver mmcc_msm8960_driver = {
