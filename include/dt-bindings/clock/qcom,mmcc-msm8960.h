@@ -136,4 +136,7 @@
 #define DSI2_PIXEL_LVDS_SRC				127
 #define LVDS_CLK					128
 
+/* Power domains, APQ8064 */
+#define VFE_GDSC					0
+
 #endif
