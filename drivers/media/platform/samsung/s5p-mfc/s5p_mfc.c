@@ -631,6 +631,8 @@ static void s5p_mfc_handle_stream_complete(struct s5p_mfc_ctx *ctx)
 									list);
 		list_del(&mb_entry->list);
 		ctx->dst_queue_cnt--;
+		if (ctx->type == MFCINST_ENCODER)
+			mb_entry->b->flags |= V4L2_BUF_FLAG_LAST;
 		vb2_set_plane_payload(&mb_entry->b->vb2_buf, 0, 0);
 		vb2_buffer_done(&mb_entry->b->vb2_buf, VB2_BUF_STATE_DONE);
 	}
@@ -683,8 +685,10 @@ static irqreturn_t s5p_mfc_irq(int irq, void *priv)
 			if (ctx->c_ops->post_frame_start(ctx))
 				mfc_err("post_frame_start() failed\n");
 
+			/* The end of the stream needs an empty buffer too */
 			if (ctx->state == MFCINST_FINISHING &&
-						list_empty(&ctx->ref_queue)) {
+			    list_empty(&ctx->ref_queue) &&
+			    !list_empty(&ctx->dst_queue)) {
 				s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
 				s5p_mfc_handle_stream_complete(ctx);
 				break;
