@@ -460,8 +460,15 @@ static void s5p_mfc_handle_frame(struct s5p_mfc_ctx *ctx,
 		}
 	}
 leave_handle_frame:
-	if ((ctx->src_queue_cnt == 0 && ctx->state != MFCINST_FINISHING)
-				    || ctx->dst_queue_cnt < ctx->pb_count)
+	/*
+	 * The header of a new resolution needs no buffers for the frames. Who
+	 * waits for the end of a stream must not lose this interrupt to a new
+	 * run.
+	 */
+	if (ctx->state == MFCINST_ABORT ||
+	    (ctx->src_queue_cnt == 0 && ctx->state != MFCINST_FINISHING) ||
+	    (ctx->dst_queue_cnt < ctx->pb_count &&
+	     ctx->state != MFCINST_RES_CHANGE_END))
 		clear_work_bit(ctx);
 	s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
 	wake_up_ctx(ctx, reason, err);
