@@ -60,6 +60,15 @@ config VIDEO_AR0521
 	  To compile this driver as a module, choose M here: the
 	  module will be called ar0521.
 
+config VIDEO_AS0260
+	tristate "Aptina AS0260 sensor support"
+	help
+	  This is a Video4Linux2 sensor driver for the Aptina AS0260, a
+	  2 megapixel sensor with an image processor.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called as0260.
+
 config VIDEO_CE1502
 	tristate "CE1502 image processor support"
 	help
