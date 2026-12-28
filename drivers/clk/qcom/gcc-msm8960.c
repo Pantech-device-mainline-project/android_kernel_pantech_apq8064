@@ -2313,8 +2313,8 @@ static struct clk_rcg usb_hsic_xcvr_fs_src = {
 };
 
 static struct clk_branch usb_hsic_xcvr_fs_clk = {
-	.halt_reg = 0x2fc8,
-	.halt_bit = 2,
+	.halt_reg = 0x2fcc,
+	.halt_bit = 26,
 	.clkr = {
 		.enable_reg = 0x2928,
 		.enable_mask = BIT(9),
@@ -2348,6 +2348,22 @@ static struct clk_branch usb_hsic_system_clk = {
 	},
 };
 
+static struct clk_branch usb_hsic_hsic_src = {
+	.halt_check = BRANCH_HALT_SKIP,
+	.clkr = {
+		.enable_reg = 0x2b40,
+		.enable_mask = BIT(0),
+		.hw.init = &(struct clk_init_data){
+			.parent_hws = (const struct clk_hw*[]){
+				&pll14_vote.hw
+			},
+			.num_parents = 1,
+			.name = "usb_hsic_hsic_src",
+			.ops = &clk_branch_ops,
+		},
+	},
+};
+
 static struct clk_branch usb_hsic_hsic_clk = {
 	.halt_reg = 0x2fcc,
 	.halt_bit = 19,
@@ -2356,7 +2372,7 @@ static struct clk_branch usb_hsic_hsic_clk = {
 		.enable_mask = BIT(0),
 		.hw.init = &(struct clk_init_data){
 			.parent_hws = (const struct clk_hw*[]){
-				&pll14_vote.hw
+				&usb_hsic_hsic_src.clkr.hw
 			},
 			.num_parents = 1,
 			.name = "usb_hsic_hsic_clk",
@@ -3319,6 +3335,7 @@ static struct clk_regmap *gcc_msm8960_clks[] = {
 	[USB_HSIC_XCVR_FS_SRC] = &usb_hsic_xcvr_fs_src.clkr,
 	[USB_HSIC_XCVR_FS_CLK] = &usb_hsic_xcvr_fs_clk.clkr,
 	[USB_HSIC_SYSTEM_CLK] = &usb_hsic_system_clk.clkr,
+	[USB_HSIC_HSIC_CLK_SRC] = &usb_hsic_hsic_src.clkr,
 	[USB_HSIC_HSIC_CLK] = &usb_hsic_hsic_clk.clkr,
 	[USB_HSIC_HSIO_CAL_CLK] = &usb_hsic_hsio_cal_clk.clkr,
 	[USB_FS1_XCVR_FS_SRC] = &usb_fs1_xcvr_fs_src.clkr,
@@ -3529,6 +3546,7 @@ static struct clk_regmap *gcc_apq8064_clks[] = {
 	[USB_HSIC_XCVR_FS_SRC] = &usb_hsic_xcvr_fs_src.clkr,
 	[USB_HSIC_XCVR_FS_CLK] = &usb_hsic_xcvr_fs_clk.clkr,
 	[USB_HSIC_SYSTEM_CLK] = &usb_hsic_system_clk.clkr,
+	[USB_HSIC_HSIC_CLK_SRC] = &usb_hsic_hsic_src.clkr,
 	[USB_HSIC_HSIC_CLK] = &usb_hsic_hsic_clk.clkr,
 	[USB_HSIC_HSIO_CAL_CLK] = &usb_hsic_hsio_cal_clk.clkr,
 	[USB_FS1_XCVR_FS_SRC] = &usb_fs1_xcvr_fs_src.clkr,
