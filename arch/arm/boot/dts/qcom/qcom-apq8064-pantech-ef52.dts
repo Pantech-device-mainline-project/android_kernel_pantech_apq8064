@@ -24,6 +24,7 @@
 #include "qcom-apq8064-pantech-ef52-storage.dtsi"
 #include "qcom-apq8064-pantech-ef52-touch.dtsi"
 #include "qcom-apq8064-pantech-ef52-usb.dtsi"
+#include "qcom-apq8064-pantech-ef52-video.dtsi"
 #include "qcom-apq8064-pantech-ef52-wireless.dtsi"
 
 / {
