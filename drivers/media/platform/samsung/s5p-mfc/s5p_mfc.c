@@ -556,11 +556,17 @@ static void s5p_mfc_handle_error(struct s5p_mfc_dev *dev,
 static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 				 unsigned int reason, unsigned int err)
 {
+	static const struct v4l2_event ev_src_ch = {
+		.type = V4L2_EVENT_SOURCE_CHANGE,
+		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
+	};
 	struct s5p_mfc_dev *dev;
+	bool first;
 
 	if (!ctx)
 		return;
 	dev = ctx->dev;
+	first = ctx->state == MFCINST_GOT_INST;
 	if (ctx->c_ops->post_seq_start) {
 		if (ctx->c_ops->post_seq_start(ctx))
 			mfc_err("post_seq_start() failed\n");
@@ -583,6 +589,10 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 			ctx->state = MFCINST_ERROR;
 		else
 			ctx->state = MFCINST_HEAD_PARSED;
+
+		/* A new resolution was announced when the old frames ended */
+		if (first && ctx->state == MFCINST_HEAD_PARSED)
+			v4l2_event_queue_fh(&ctx->fh, &ev_src_ch);
 
 		if ((ctx->codec_mode == S5P_MFC_CODEC_H264_DEC ||
 			ctx->codec_mode == S5P_MFC_CODEC_H264_MVC_DEC) &&
