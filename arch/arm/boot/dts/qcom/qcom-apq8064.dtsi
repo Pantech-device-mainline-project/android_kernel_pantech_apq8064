@@ -1281,6 +1281,55 @@
 				      "lvdspll";
 		};
 
+		vidc: video-codec@4400000 {
+			compatible = "qcom,apq8064-vidc";
+			reg = <0x04400000 0x100000>;
+			interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmcc VCODEC_CLK>,
+				 <&mmcc VCODEC_AHB_CLK>,
+				 <&mmcc VCODEC_AXI_CLK>,
+				 <&mmcc VCODEC_AXI_A_CLK>,
+				 <&mmcc VCODEC_AXI_B_CLK>;
+			clock-names = "core",
+				      "iface",
+				      "bus",
+				      "bus_a",
+				      "bus_b";
+			power-domains = <&mmcc VED_GDSC>;
+			interconnects = <&mmfab MMFAB_MAS_VIDEO_ENC &afab AFAB_SLV_EBI_CH0>,
+					<&mmfab MMFAB_MAS_VIDEO_DEC &afab AFAB_SLV_EBI_CH0>;
+			interconnect-names = "enc-mem",
+					     "dec-mem";
+			iommus = <&vcodec_a_iommu 2
+				  &vcodec_a_iommu 5
+				  &vcodec_a_iommu 0
+				  &vcodec_a_iommu 1
+				  &vcodec_a_iommu 6
+				  &vcodec_a_iommu 7
+				  &vcodec_a_iommu 8
+				  &vcodec_a_iommu 9
+				  &vcodec_a_iommu 10
+				  &vcodec_a_iommu 11
+				  &vcodec_a_iommu 12
+				  &vcodec_a_iommu 13
+				  &vcodec_a_iommu 14
+				  &vcodec_a_iommu 15
+				  &vcodec_b_iommu 0
+				  &vcodec_b_iommu 1
+				  &vcodec_b_iommu 6
+				  &vcodec_b_iommu 7
+				  &vcodec_b_iommu 8
+				  &vcodec_b_iommu 9
+				  &vcodec_b_iommu 10
+				  &vcodec_b_iommu 11
+				  &vcodec_b_iommu 12
+				  &vcodec_b_iommu 13
+				  &vcodec_b_iommu 14
+				  &vcodec_b_iommu 15>;
+
+			status = "disabled";
+		};
+
 		camss: isp@4500000 {
 			compatible = "qcom,apq8064-camss";
 			reg = <0x04500000 0x1000>,
@@ -1985,6 +2034,38 @@
 			interrupts =
 			    <GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>,
 			    <GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,ncb = <2>;
+		};
+
+		vcodec_a_iommu: iommu@7a00000 {
+			compatible = "qcom,apq8064-iommu";
+			#iommu-cells = <1>;
+			clock-names =
+			    "smmu_pclk",
+			    "iommu_clk";
+			clocks =
+			    <&mmcc SMMU_AHB_CLK>,
+			    <&mmcc VCODEC_AXI_A_CLK>;
+			reg = <0x07a00000 0x100000>;
+			interrupts =
+			    <GIC_SPI 58 IRQ_TYPE_LEVEL_HIGH>,
+			    <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,ncb = <2>;
+		};
+
+		vcodec_b_iommu: iommu@7b00000 {
+			compatible = "qcom,apq8064-iommu";
+			#iommu-cells = <1>;
+			clock-names =
+			    "smmu_pclk",
+			    "iommu_clk";
+			clocks =
+			    <&mmcc SMMU_AHB_CLK>,
+			    <&mmcc VCODEC_AXI_B_CLK>;
+			reg = <0x07b00000 0x100000>;
+			interrupts =
+			    <GIC_SPI 56 IRQ_TYPE_LEVEL_HIGH>,
+			    <GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
 			qcom,ncb = <2>;
 		};
 
