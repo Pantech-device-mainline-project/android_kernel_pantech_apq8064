@@ -289,6 +289,16 @@ config USB_HUB_USB251XB
 	  parameters may be set in devicetree or platform data.
 	  Say Y or M here if you need to configure such a device via SMBus.
 
+config USB_QCOM_KS_BRIDGE
+	tristate "Boot loader and file system pipes of Qualcomm modems"
+	help
+	  The images of a Qualcomm modem without a flash of its own go through
+	  /dev/ks_hsic_bridge, and its file system comes back through
+	  /dev/efs_hsic_bridge, both for the daemons of the vendor.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called qcom_ks_bridge.
+
 config USB_HSIC_USB3503
 	tristate "USB3503 HSIC to USB20 Driver"
 	depends on I2C
