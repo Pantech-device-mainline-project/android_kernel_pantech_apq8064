@@ -1117,6 +1117,18 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 					S5P_MFC_R2H_CMD_FRAME_DONE_RET, 0);
 		aborted = 1;
 		spin_lock_irqsave(&dev->irqlock, flags);
+	} else if ((ctx->state == MFCINST_GOT_INST ||
+		    ctx->state == MFCINST_RES_CHANGE_INIT ||
+		    ctx->state == MFCINST_RES_CHANGE_FLUSH ||
+		    ctx->state == MFCINST_RES_CHANGE_END) &&
+		   dev->curr_ctx == ctx->num && dev->hw_lock) {
+		/* Let the step to the new resolution end, but not go on */
+		clear_work_bit(ctx);
+		spin_unlock_irqrestore(&dev->irqlock, flags);
+		if (!wait_event_timeout(ctx->queue, ctx->int_cond,
+					msecs_to_jiffies(MFC_INT_TIMEOUT)))
+			mfc_err("Resolution change timed out\n");
+		spin_lock_irqsave(&dev->irqlock, flags);
 	}
 	if (q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		s5p_mfc_cleanup_queue(&ctx->dst_queue, &ctx->vq_dst);
@@ -1138,10 +1150,17 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 		s5p_mfc_cleanup_queue(&ctx->src_queue, &ctx->vq_src);
 		INIT_LIST_HEAD(&ctx->src_queue);
 		ctx->src_queue_cnt = 0;
+		/* The next buffer is not the one that had the header */
+		ctx->head_processed = 0;
+		ctx->consumed_stream = 0;
 	}
 	if (aborted)
 		ctx->state = MFCINST_RUNNING;
+	/* The header does not depend on the buffers for the frames */
+	if (ctx->state == MFCINST_RES_CHANGE_END && s5p_mfc_ctx_ready(ctx))
+		set_work_bit(ctx);
 	spin_unlock_irqrestore(&dev->irqlock, flags);
+	s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 }
 
 
