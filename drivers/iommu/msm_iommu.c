@@ -115,20 +115,35 @@ static void msm_iommu_reset(void __iomem *base, int ncb)
 	}
 }
 
+/*
+ * The context banks of a master. If it is not known which ones its machine IDs
+ * are routed to, these are all: a bank with the MMU off lets the addresses
+ * through untranslated.
+ */
+static unsigned long msm_iommu_banks(struct msm_iommu_dev *iommu,
+				     struct msm_iommu_ctx_dev *master)
+{
+	return iommu->fixed_mids ? GENMASK(iommu->ncb - 1, 0) : BIT(master->num);
+}
+
 static void __flush_iotlb(void *cookie)
 {
 	struct msm_priv *priv = cookie;
 	struct msm_iommu_dev *iommu = NULL;
 	struct msm_iommu_ctx_dev *master;
-	int ret = 0;
+	unsigned long banks;
+	int ctx, ret = 0;
 
 	list_for_each_entry(iommu, &priv->list_attached, dom_node) {
 		ret = __enable_clocks(iommu);
 		if (ret)
 			goto fail;
 
-		list_for_each_entry(master, &iommu->ctx_list, list)
-			SET_CTX_TLBIALL(iommu->base, master->num, 0);
+		list_for_each_entry(master, &iommu->ctx_list, list) {
+			banks = msm_iommu_banks(iommu, master);
+			for_each_set_bit(ctx, &banks, iommu->ncb)
+				SET_CTX_TLBIALL(iommu->base, ctx, 0);
+		}
 
 		__disable_clocks(iommu);
 	}
@@ -142,7 +157,8 @@ static void __flush_iotlb_range(unsigned long iova, size_t size,
 	struct msm_priv *priv = cookie;
 	struct msm_iommu_dev *iommu = NULL;
 	struct msm_iommu_ctx_dev *master;
-	int ret = 0;
+	unsigned long banks, va;
+	int ctx, ret = 0;
 	int temp_size;
 
 	list_for_each_entry(iommu, &priv->list_attached, dom_node) {
@@ -151,14 +167,18 @@ static void __flush_iotlb_range(unsigned long iova, size_t size,
 			goto fail;
 
 		list_for_each_entry(master, &iommu->ctx_list, list) {
-			temp_size = size;
-			do {
-				iova &= TLBIVA_VA;
-				iova |= GET_CONTEXTIDR_ASID(iommu->base,
-							    master->num);
-				SET_TLBIVA(iommu->base, master->num, iova);
-				iova += granule;
-			} while (temp_size -= granule);
+			banks = msm_iommu_banks(iommu, master);
+			for_each_set_bit(ctx, &banks, iommu->ncb) {
+				temp_size = size;
+				va = iova;
+				do {
+					va &= TLBIVA_VA;
+					va |= GET_CONTEXTIDR_ASID(iommu->base,
+								  ctx);
+					SET_TLBIVA(iommu->base, ctx, va);
+					va += granule;
+				} while (temp_size -= granule);
+			}
 		}
 
 		__disable_clocks(iommu);
@@ -405,6 +425,8 @@ static int msm_iommu_attach_dev(struct iommu_domain *domain, struct device *dev,
 	struct msm_iommu_dev *iommu;
 	struct msm_priv *priv = to_msm_priv(domain);
 	struct msm_iommu_ctx_dev *master;
+	unsigned long banks;
+	int ctx;
 
 	spin_lock_irqsave(&msm_iommu_lock, flags);
 	iommu = find_iommu_for_dev(dev);
@@ -441,8 +463,11 @@ static int msm_iommu_attach_dev(struct iommu_domain *domain, struct device *dev,
 					goto fail;
 				}
 				config_mids(iommu, master);
-				__program_context(iommu->base, master->num,
-						  priv);
+				banks = msm_iommu_banks(iommu, master);
+				for_each_set_bit(ctx, &banks, iommu->ncb) {
+					SET_CONTEXTIDR_ASID(iommu->base, ctx, ctx);
+					__program_context(iommu->base, ctx, priv);
+				}
 			}
 			__disable_clocks(iommu);
 			list_add(&iommu->dom_node, &priv->list_attached);
@@ -463,7 +488,8 @@ static int msm_iommu_identity_attach(struct iommu_domain *identity_domain,
 	unsigned long flags;
 	struct msm_iommu_dev *iommu, *next;
 	struct msm_iommu_ctx_dev *master;
-	int ret = 0;
+	unsigned long banks;
+	int ctx, ret = 0;
 
 	if (old == identity_domain || !old)
 		return 0;
@@ -478,7 +504,9 @@ static int msm_iommu_identity_attach(struct iommu_domain *identity_domain,
 
 		list_for_each_entry(master, &iommu->ctx_list, list) {
 			msm_iommu_free_ctx(iommu->context_map, master->num);
-			__reset_context(iommu->base, master->num);
+			banks = msm_iommu_banks(iommu, master);
+			for_each_set_bit(ctx, &banks, iommu->ncb)
+				__reset_context(iommu->base, ctx);
 		}
 		__disable_clocks(iommu);
 		list_del(&iommu->dom_node);
@@ -790,6 +818,9 @@ static int msm_iommu_probe(struct platform_device *pdev)
 		return ret;
 	}
 	iommu->ncb = val;
+
+	/* Without the access to the global registers, they read as zero */
+	iommu->fixed_mids = !GET_GLOBAL_REG(REV, iommu->base);
 
 	msm_iommu_reset(iommu->base, iommu->ncb);
 	SET_M(iommu->base, 0, 1);

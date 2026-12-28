@@ -44,10 +44,13 @@
  * dom_node:	list head for domain
  * ctx_list:	list of 'struct msm_iommu_ctx_dev'
  * context_map: Bitmap to track allocated context banks
+ * fixed_mids:	The machine IDs have their context banks from the TrustZone, the
+ *		global registers are not accessible
  */
 struct msm_iommu_dev {
 	void __iomem *base;
 	int ncb;
+	bool fixed_mids;
 	struct device *dev;
 	int irq;
 	struct clk *clk;
