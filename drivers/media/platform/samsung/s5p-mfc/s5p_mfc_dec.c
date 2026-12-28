@@ -600,7 +600,9 @@ static int vidioc_reqbufs(struct file *file, void *priv,
 	struct s5p_mfc_dev *dev = video_drvdata(file);
 	struct s5p_mfc_ctx *ctx = file_to_ctx(file);
 
-	if (reqbufs->memory != V4L2_MEMORY_MMAP) {
+	if (reqbufs->memory != V4L2_MEMORY_MMAP &&
+	    (reqbufs->memory != V4L2_MEMORY_DMABUF ||
+	     reqbufs->type != V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)) {
 		mfc_debug(2, "Only V4L2_MEMORY_MMAP is supported\n");
 		return -EINVAL;
 	}
@@ -623,7 +625,9 @@ static int vidioc_querybuf(struct file *file, void *priv,
 	int ret;
 	int i;
 
-	if (buf->memory != V4L2_MEMORY_MMAP) {
+	if (buf->memory != V4L2_MEMORY_MMAP &&
+	    (buf->memory != V4L2_MEMORY_DMABUF ||
+	     buf->type != V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)) {
 		mfc_err("Only mmapped buffers can be used\n");
 		return -EINVAL;
 	}
