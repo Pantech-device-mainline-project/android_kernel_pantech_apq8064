@@ -13,6 +13,7 @@
 #include "s5p_mfc_cmd.h"
 #include "s5p_mfc_ctrl.h"
 #include "s5p_mfc_debug.h"
+#include "s5p_mfc_enc.h"
 #include "s5p_mfc_intr.h"
 #include "s5p_mfc_pm.h"
 #include "s5p_mfc_opr.h"
@@ -1229,9 +1230,9 @@ static int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 						dev->dma_base[BANK_R_CTX], 0);
 			ctx->state = MFCINST_FINISHING;
 		} else {
-			src_y_addr = vb2_dma_contig_plane_dma_addr(
+			src_y_addr = s5p_mfc_enc_src_addr(
 					&src_mb->b->vb2_buf, 0);
-			src_c_addr = vb2_dma_contig_plane_dma_addr(
+			src_c_addr = s5p_mfc_enc_src_addr(
 					&src_mb->b->vb2_buf, 1);
 			s5p_mfc_set_enc_frame_buffer_v5(ctx, src_y_addr,
 								src_c_addr, 0);
