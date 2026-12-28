@@ -4,6 +4,8 @@
  * Author: Rob Clark <robdclark@gmail.com>
  */
 
+#include <linux/interconnect.h>
+
 #include <drm/drm_crtc.h>
 #include <drm/drm_flip_work.h>
 #include <drm/drm_managed.h>
@@ -13,6 +15,12 @@
 
 #include "mdp4_kms.h"
 #include "msm_gem.h"
+
+/*
+ * What the vendor kernel asks for with a large panel, whatever the planes: the
+ * DMA underflows when the memory is too slow.
+ */
+#define MDP4_PEAK_BW	MBps_to_icc(2000)
 
 struct mdp4_crtc {
 	struct drm_crtc base;
@@ -56,6 +64,9 @@ struct mdp4_crtc {
 
 	struct mdp_irq vblank;
 	struct mdp_irq err;
+
+	/* The way to the memory, optional */
+	struct icc_path *icc_path;
 
 	/*
 	 * Command mode: each frame is started by software, and is complete
@@ -333,6 +344,7 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	mdp_irq_unregister(&mdp4_kms->base, &mdp4_crtc->err);
 	mdp4_disable(mdp4_kms);
+	icc_set_bw(mdp4_crtc->icc_path, 0, 0);
 
 	if (crtc->state->event && !crtc->state->active) {
 		WARN_ON(mdp4_crtc->event);
@@ -356,6 +368,7 @@ static void mdp4_crtc_atomic_enable(struct drm_crtc *crtc,
 	if (WARN_ON(mdp4_crtc->enabled))
 		return;
 
+	icc_set_bw(mdp4_crtc->icc_path, 0, MDP4_PEAK_BW);
 	mdp4_enable(mdp4_kms);
 
 	/* Restore vblank irq handling after power is enabled */
@@ -800,6 +813,12 @@ struct drm_crtc *mdp4_crtc_init(struct drm_device *dev,
 		return ERR_CAST(mdp4_crtc);
 
 	crtc = &mdp4_crtc->base;
+
+	mdp4_crtc->icc_path = devm_of_icc_get(dev->dev, "mdp0-mem");
+	if (PTR_ERR_OR_ZERO(mdp4_crtc->icc_path) == -ENODATA)
+		mdp4_crtc->icc_path = NULL;
+	if (IS_ERR(mdp4_crtc->icc_path))
+		return ERR_CAST(mdp4_crtc->icc_path);
 
 	mdp4_crtc->ovlp = ovlp_id;
 	mdp4_crtc->dma = dma_id;
