@@ -265,6 +265,18 @@ config QCOM_DSPS_TIME
 	  To compile this driver as a module, choose M here: the module
 	  will be called qcom-dsps-time.
 
+config QCOM_MDM_POWER
+	tristate "Power control of the external Qualcomm modem"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on GPIOLIB && OF
+	help
+	  The modem (MDM9x15) of the phones with an APQ8064 is a chip of its
+	  own on a HSIC port. This turns it on for the daemon of the vendor
+	  that sends it its images, through /dev/mdm.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called qcom-mdm-power.
+
 config QCOM_COINCELL
 	tristate "Qualcomm coincell charger support"
 	depends on MFD_SPMI_PMIC || COMPILE_TEST
