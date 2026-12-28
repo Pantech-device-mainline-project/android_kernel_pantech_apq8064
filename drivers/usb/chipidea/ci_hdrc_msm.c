@@ -230,23 +230,27 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = clk_prepare_enable(ci->core_clk);
+	if (ret)
+		goto err_core;
+
+	ret = clk_prepare_enable(ci->iface_clk);
+	if (ret)
+		goto err_iface;
+
 	ret = clk_prepare_enable(ci->fs_clk);
 	if (ret)
-		goto err_fs;
+		goto err_mux;
 
+	/*
+	 * The bus side only comes out of the reset in a sane state if its
+	 * clocks run, or else reads may return the value of the previous one.
+	 */
 	reset_control_assert(reset);
 	usleep_range(10000, 12000);
 	reset_control_deassert(reset);
 
 	clk_disable_unprepare(ci->fs_clk);
-
-	ret = clk_prepare_enable(ci->core_clk);
-	if (ret)
-		goto err_fs;
-
-	ret = clk_prepare_enable(ci->iface_clk);
-	if (ret)
-		goto err_iface;
 
 	ret = ci_hdrc_msm_mux_phy(ci, pdev);
 	if (ret)
@@ -281,7 +285,7 @@ err_mux:
 	clk_disable_unprepare(ci->iface_clk);
 err_iface:
 	clk_disable_unprepare(ci->core_clk);
-err_fs:
+err_core:
 	clk_disable_unprepare(ci->bus_clk);
 	return ret;
 }
