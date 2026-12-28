@@ -8,6 +8,7 @@
 #include <dt-bindings/clock/qcom,rpmcc.h>
 #include <dt-bindings/soc/qcom,gsbi.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/interconnect/qcom,apq8064.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/soc/qcom,apr.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
@@ -543,14 +544,17 @@
 
 		l2_opp_384000000: opp-384000000 {
 			opp-hz = /bits/ 64 <384000000>;
+			opp-peak-kBps = <1064000>;
 		};
 
 		l2_opp_648000000: opp-648000000 {
 			opp-hz = /bits/ 64 <648000000>;
+			opp-peak-kBps = <3200000>;
 		};
 
 		l2_opp_1134000000: opp-1134000000 {
 			opp-hz = /bits/ 64 <1134000000>;
+			opp-peak-kBps = <4264000>;
 		};
 	};
 
@@ -1306,6 +1310,21 @@
 				clocks = <&pxo_board>, <&cxo_board>;
 				clock-names = "pxo", "cxo";
 			};
+
+			afab: interconnect-afab {
+				compatible = "qcom,apq8064-afab";
+				clocks = <&rpmcc RPM_APPS_FABRIC_CLK>,
+					 <&rpmcc RPM_EBI1_CLK>;
+				clock-names = "bus", "mem";
+				#interconnect-cells = <1>;
+			};
+
+			mmfab: interconnect-mmfab {
+				compatible = "qcom,apq8064-mmfab";
+				clocks = <&rpmcc RPM_MM_FABRIC_CLK>;
+				clock-names = "bus";
+				#interconnect-cells = <1>;
+			};
 		};
 
 		usb1: usb@12500000 {
@@ -1644,31 +1663,40 @@
 
 			operating-points-v2 = <&gpu_opp_table>;
 
+			interconnects = <&mmfab MMFAB_MAS_GRAPHICS_3D &afab AFAB_SLV_EBI_CH0>;
+			interconnect-names = "gfx-mem";
+
 			gpu_opp_table: opp-table {
 				compatible = "operating-points-v2";
 
 				opp-450000000 {
 					opp-hz = /bits/ 64 <450000000>;
+					opp-peak-kBps = <4264000>;
 				};
 
 				opp-400000000 {
 					opp-hz = /bits/ 64 <400000000>;
+					opp-peak-kBps = <4264000>;
 				};
 
 				opp-320000000 {
 					opp-hz = /bits/ 64 <320000000>;
+					opp-peak-kBps = <2656000>;
 				};
 
 				opp-200000000 {
 					opp-hz = /bits/ 64 <200000000>;
+					opp-peak-kBps = <2000000>;
 				};
 
 				opp-128000000 {
 					opp-hz = /bits/ 64 <128000000>;
+					opp-peak-kBps = <1000000>;
 				};
 
 				opp-27000000 {
 					opp-hz = /bits/ 64 <27000000>;
+					opp-peak-kBps = <0>;
 				};
 			};
 		};
@@ -2000,6 +2028,9 @@
 				      "tv_clk",
 				      "lcdc_clk",
 				      "pxo";
+
+			interconnects = <&mmfab MMFAB_MAS_MDP_PORT0 &afab AFAB_SLV_EBI_CH0>;
+			interconnect-names = "mdp0-mem";
 
 			#clock-cells = <0>;
 
