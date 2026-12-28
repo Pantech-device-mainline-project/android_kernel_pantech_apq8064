@@ -60,6 +60,15 @@ config VIDEO_AR0521
 	  To compile this driver as a module, choose M here: the
 	  module will be called ar0521.
 
+config VIDEO_CE1502
+	tristate "CE1502 image processor support"
+	help
+	  This is a Video4Linux2 sensor driver for the CE1502 image processor
+	  with a 13 megapixel sensor, as in the Pantech VEGA Iron.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called ce1502.
+
 config VIDEO_GC0308
 	tristate "GalaxyCore GC0308 sensor support"
 	select V4L2_CCI_I2C

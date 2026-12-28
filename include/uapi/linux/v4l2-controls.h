@@ -255,6 +255,14 @@ enum v4l2_colorfx {
  */
 #define V4L2_CID_USER_IT6625_BASE		(V4L2_CID_USER_BASE + 0x1250)
 
+/*
+ * The base for the CE1502 driver controls.
+ * We reserve 16 controls for this driver.
+ */
+#define V4L2_CID_USER_CE1502_BASE		(V4L2_CID_USER_BASE + 0x1260)
+/* What to focus on, in the pixels of the preview. None if it is 1920x1920 */
+#define V4L2_CID_CE1502_FOCUS_AREA		(V4L2_CID_USER_CE1502_BASE + 0)
+
 /* MPEG-class control IDs */
 /* The MPEG controls are applicable to all codec controls
  * and the 'MPEG' part of the define is historical */
