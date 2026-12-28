@@ -15,6 +15,10 @@
 #include "s5p_mfc_common.h"
 #include "s5p_mfc_opr.h"
 
+/* Bits of ENC_PARAM_CHANGE */
+#define ENC_RC_FRAME_RATE_CHANGE	BIT(1)
+#define ENC_RC_BIT_RATE_CHANGE		BIT(2)
+
 enum MFC_SHM_OFS {
 	EXTENEDED_DECODE_STATUS	= 0x00,	/* D */
 	SET_FRAME_TAG		= 0x04, /* D */

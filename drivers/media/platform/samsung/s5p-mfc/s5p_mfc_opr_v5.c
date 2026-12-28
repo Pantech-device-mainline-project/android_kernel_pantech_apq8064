@@ -678,6 +678,20 @@ static int s5p_mfc_set_enc_ref_buffer_v5(struct s5p_mfc_ctx *ctx)
 	return 0;
 }
 
+static unsigned int s5p_mfc_enc_bitrate(const struct s5p_mfc_enc_params *p)
+{
+	return p->rc_frame ? p->rc_bitrate : 0;
+}
+
+/* In units of 1/1000 frames per second */
+static unsigned int s5p_mfc_enc_framerate(const struct s5p_mfc_enc_params *p)
+{
+	if (!p->rc_frame || !p->rc_framerate_denom)
+		return 0;
+
+	return p->rc_framerate_num * 1000 / p->rc_framerate_denom;
+}
+
 static int s5p_mfc_set_enc_params(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
@@ -740,11 +754,9 @@ static int s5p_mfc_set_enc_params(struct s5p_mfc_ctx *ctx)
 	reg |= (p->rc_frame << 9);
 	mfc_write(dev, reg, S5P_FIMV_ENC_RC_CONFIG);
 	/* bit rate */
-	if (p->rc_frame)
-		mfc_write(dev, p->rc_bitrate,
-			S5P_FIMV_ENC_RC_BIT_RATE);
-	else
-		mfc_write(dev, 0, S5P_FIMV_ENC_RC_BIT_RATE);
+	ctx->rc_bitrate = s5p_mfc_enc_bitrate(p);
+	ctx->rc_framerate = s5p_mfc_enc_framerate(p);
+	mfc_write(dev, ctx->rc_bitrate, S5P_FIMV_ENC_RC_BIT_RATE);
 	/* reaction coefficient */
 	if (p->rc_frame)
 		mfc_write(dev, p->rc_reaction_coeff, S5P_FIMV_ENC_RC_RPARA);
@@ -836,11 +848,7 @@ static int s5p_mfc_set_enc_params_h264(struct s5p_mfc_ctx *ctx)
 	reg |= p_264->rc_frame_qp;
 	mfc_write(dev, reg, S5P_FIMV_ENC_RC_CONFIG);
 	/* frame rate */
-	if (p->rc_frame && p->rc_framerate_denom)
-		mfc_write(dev, p->rc_framerate_num * 1000
-			/ p->rc_framerate_denom, S5P_FIMV_ENC_RC_FRAME_RATE);
-	else
-		mfc_write(dev, 0, S5P_FIMV_ENC_RC_FRAME_RATE);
+	mfc_write(dev, ctx->rc_framerate, S5P_FIMV_ENC_RC_FRAME_RATE);
 	/* max & min value of QP */
 	reg = mfc_read(dev, S5P_FIMV_ENC_RC_QBOUND);
 	/* max QP */
@@ -1014,11 +1022,7 @@ static int s5p_mfc_set_enc_params_h263(struct s5p_mfc_ctx *ctx)
 		s5p_mfc_write_info_v5(ctx, shm, P_B_FRAME_QP);
 	}
 	/* frame rate */
-	if (p->rc_frame && p->rc_framerate_denom)
-		mfc_write(dev, p->rc_framerate_num * 1000
-			/ p->rc_framerate_denom, S5P_FIMV_ENC_RC_FRAME_RATE);
-	else
-		mfc_write(dev, 0, S5P_FIMV_ENC_RC_FRAME_RATE);
+	mfc_write(dev, ctx->rc_framerate, S5P_FIMV_ENC_RC_FRAME_RATE);
 	/* rate control config. */
 	reg = mfc_read(dev, S5P_FIMV_ENC_RC_CONFIG);
 	/* frame QP */
@@ -1198,6 +1202,27 @@ static int s5p_mfc_run_dec_frame(struct s5p_mfc_ctx *ctx, int last_frame)
 	return 0;
 }
 
+/* The rate control takes a new bit rate and frame rate with any frame */
+static void s5p_mfc_update_enc_rc_v5(struct s5p_mfc_ctx *ctx)
+{
+	const struct s5p_mfc_enc_params *p = &ctx->enc_params;
+	unsigned int bitrate = s5p_mfc_enc_bitrate(p);
+	unsigned int framerate = s5p_mfc_enc_framerate(p);
+	unsigned int change = 0;
+
+	if (bitrate && bitrate != ctx->rc_bitrate) {
+		s5p_mfc_write_info_v5(ctx, bitrate, NEW_RC_BIT_RATE);
+		change |= ENC_RC_BIT_RATE_CHANGE;
+	}
+	if (framerate && framerate != ctx->rc_framerate) {
+		s5p_mfc_write_info_v5(ctx, framerate, NEW_RC_FRAME_RATE);
+		change |= ENC_RC_FRAME_RATE_CHANGE;
+	}
+	s5p_mfc_write_info_v5(ctx, change, ENC_PARAM_CHANGE);
+	ctx->rc_bitrate = bitrate;
+	ctx->rc_framerate = framerate;
+}
+
 static int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
@@ -1246,6 +1271,7 @@ static int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 	dst_size = vb2_plane_size(&dst_mb->b->vb2_buf, 0);
 	s5p_mfc_set_enc_stream_buffer_v5(ctx, dst_addr, dst_size);
 	dev->curr_ctx = ctx->num;
+	s5p_mfc_update_enc_rc_v5(ctx);
 	/* The type of the frame, for this one only */
 	mfc_write(dev, ctx->force_frame_type, S5P_FIMV_ENC_SI_CH0_FRAME_INS);
 	ctx->force_frame_type = V4L2_MPEG_MFC51_VIDEO_FORCE_FRAME_TYPE_DISABLED;

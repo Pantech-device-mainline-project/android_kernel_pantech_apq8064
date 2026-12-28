@@ -620,6 +620,8 @@ struct s5p_mfc_codec_ops {
  * @tmv_buffer_size:	size of temporal predictor motion vector buffer
  * @ref_queue:		list of the reference buffers for encoding
  * @force_frame_type:	encoder's frame type forcing control
+ * @rc_bitrate:		bit rate the rate control of the encoder works with
+ * @rc_framerate:	frame rate the rate control of the encoder works with
  * @ref_queue_cnt:	number of the buffers in the reference list
  * @slice_size:		slice size
  * @slice_mode:		mode of dividing frames into slices
@@ -717,6 +719,8 @@ struct s5p_mfc_ctx {
 	size_t tmv_buffer_size;
 
 	enum v4l2_mpeg_mfc51_video_force_frame_type force_frame_type;
+	unsigned int rc_bitrate;
+	unsigned int rc_framerate;
 
 	struct list_head ref_queue;
 	unsigned int ref_queue_cnt;
