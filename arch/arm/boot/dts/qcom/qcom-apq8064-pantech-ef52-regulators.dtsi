@@ -62,10 +62,12 @@
 			qcom,switch-mode-frequency = <3200000>;
 		};
 
+		/* The core of the camera ISP: too much for the low power mode */
 		pm8921_s8: s8 {
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
 			qcom,switch-mode-frequency = <1600000>;
+			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
 			bias-pull-down;
 		};
 
