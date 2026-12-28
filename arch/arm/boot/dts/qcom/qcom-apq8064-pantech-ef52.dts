@@ -26,6 +26,8 @@
 
 	aliases {
 		mmc0 = &sdcc1;
+		usb0 = &usb1;
+		usb1 = &usb_hsic;
 	};
 
 	/* lk2nd fills it in, but does not create it */
@@ -272,6 +274,20 @@
 				sound-dai = <&wcd9310 1>;
 			};
 		};
+	};
+
+	modem {
+		compatible = "qcom,mdm9615-power";
+		reset-gpios = <&tlmm_pinmux 27 GPIO_ACTIVE_LOW>;
+		ap-status-gpios = <&tlmm_pinmux 48 GPIO_ACTIVE_HIGH>;
+		ap-errfatal-gpios = <&tlmm_pinmux 18 GPIO_ACTIVE_HIGH>;
+		ap-wakeup-gpios = <&tlmm_pinmux 35 GPIO_ACTIVE_HIGH>;
+		status-gpios = <&tlmm_pinmux 49 GPIO_ACTIVE_HIGH>;
+		errfatal-gpios = <&tlmm_pinmux 19 GPIO_ACTIVE_HIGH>;
+		pblrdy-gpios = <&tlmm_pinmux 46 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&modem_default>;
+		pinctrl-names = "default";
+		qcom,usb = <&usb_hsic>;
 	};
 };
 
@@ -886,6 +902,22 @@
 	status = "okay";
 };
 
+&usb_hsic {
+	clocks = <&gcc USB_HSIC_SYSTEM_CLK>,
+		 <&gcc USB_HSIC_H_CLK>,
+		 <&gcc USB_HSIC_XCVR_FS_CLK>,
+		 <&rpmcc RPM_DAYTONA_FABRIC_CLK>;
+	clock-names = "core", "iface", "fs", "bus";
+
+	status = "okay";
+};
+
+&usb_hsic_phy {
+	pinctrl-0 = <&hsic_default>;
+	pinctrl-1 = <&hsic_active>;
+	pinctrl-names = "default", "active";
+};
+
 &usb_hs1_phy {
 	extcon = <&charger>;
 	v3p3-supply = <&pm8921_l3>;
@@ -902,6 +934,37 @@
 };
 
 &tlmm_pinmux {
+	hsic_active: hsic-active-state {
+		pins = "gpio88", "gpio89";
+		function = "usb2_hsic";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	hsic_default: hsic-default-state {
+		pins = "gpio88", "gpio89";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	modem_default: modem-default-state {
+		ap-pins {
+			pins = "gpio18", "gpio27", "gpio35", "gpio48";
+			function = "gpio";
+			drive-strength = <4>;
+			bias-pull-down;
+		};
+
+		mdm-pins {
+			pins = "gpio19", "gpio46", "gpio49";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
 	nfc_irq_default: nfc-irq-default-state {
 		pins = "gpio29";
 		function = "gpio";
