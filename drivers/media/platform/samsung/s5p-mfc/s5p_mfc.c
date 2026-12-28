@@ -481,6 +481,37 @@ leave_handle_frame:
 		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 }
 
+/* A buffer without a frame, such as one with the headers only */
+static void s5p_mfc_handle_no_frame(struct s5p_mfc_ctx *ctx,
+				    unsigned int reason, unsigned int err)
+{
+	struct s5p_mfc_dev *dev = ctx->dev;
+	struct s5p_mfc_buf *src_buf;
+
+	if (!list_empty(&ctx->src_queue)) {
+		src_buf = list_first_entry(&ctx->src_queue, struct s5p_mfc_buf,
+					   list);
+		ctx->consumed_stream = 0;
+		if (src_buf->flags & MFC_BUF_FLAG_EOS &&
+		    ctx->state == MFCINST_RUNNING)
+			ctx->state = MFCINST_FINISHING;
+		list_del(&src_buf->list);
+		ctx->src_queue_cnt--;
+		vb2_buffer_done(&src_buf->b->vb2_buf, VB2_BUF_STATE_DONE);
+	}
+	if (ctx->state == MFCINST_ABORT ||
+	    (ctx->src_queue_cnt == 0 && ctx->state != MFCINST_FINISHING))
+		clear_work_bit(ctx);
+	s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
+	wake_up_ctx(ctx, reason, err);
+	WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
+	s5p_mfc_clock_off(dev);
+	if (test_bit(0, &dev->enter_suspend))
+		wake_up_dev(dev, reason, err);
+	else
+		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+}
+
 /* Error handling for interrupt */
 static void s5p_mfc_handle_error(struct s5p_mfc_dev *dev,
 		struct s5p_mfc_ctx *ctx, unsigned int reason, unsigned int err)
@@ -680,6 +711,11 @@ static irqreturn_t s5p_mfc_irq(int irq, void *priv)
 				err == S5P_FIMV_ERR_INCOMPLETE_FRAME ||
 				err == S5P_FIMV_ERR_TIMEOUT))
 			s5p_mfc_handle_frame(ctx, reason, err);
+		else if (ctx->type == MFCINST_DECODER &&
+			 (ctx->state == MFCINST_RUNNING ||
+			  ctx->state == MFCINST_ABORT) &&
+			 err == S5P_FIMV_ERR_NON_FRAME_DATA)
+			s5p_mfc_handle_no_frame(ctx, reason, err);
 		else
 			s5p_mfc_handle_error(dev, ctx, reason, err);
 		clear_bit(0, &dev->enter_suspend);
