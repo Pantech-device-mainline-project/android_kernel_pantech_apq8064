@@ -1558,6 +1558,18 @@ static int vidioc_reqbufs(struct file *file, void *priv,
 			mfc_err("error in vb2_reqbufs() for E(D)\n");
 			return ret;
 		}
+
+		/* The later versions do it once the header is produced */
+		if (!IS_MFCV6_PLUS(dev)) {
+			ret = s5p_mfc_hw_call(dev->mfc_ops, alloc_codec_buffers,
+					      ctx);
+			if (ret) {
+				mfc_err("Failed to allocate encoding buffers\n");
+				reqbufs->count = 0;
+				vb2_reqbufs(&ctx->vq_dst, reqbufs);
+				return -ENOMEM;
+			}
+		}
 		ctx->capture_state = QUEUE_BUFS_REQUESTED;
 
 	} else if (reqbufs->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
