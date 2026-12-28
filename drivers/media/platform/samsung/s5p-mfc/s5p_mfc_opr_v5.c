@@ -281,6 +281,8 @@ static void s5p_mfc_dec_calc_dpb_size_v5(struct s5p_mfc_ctx *ctx)
 		"SEQ Done: Movie dimensions %dx%d, buffer dimensions: %dx%d\n",
 		ctx->img_width,	ctx->img_height, ctx->buf_width,
 		ctx->buf_height);
+	ctx->stride[0] = ctx->buf_width;
+	ctx->stride[1] = ctx->buf_width;
 
 	if (ctx->codec_mode == S5P_MFC_CODEC_H264_DEC) {
 		ctx->luma_size = ALIGN(ctx->buf_width * ctx->buf_height,
@@ -339,6 +341,8 @@ static void s5p_mfc_enc_calc_src_size_v5(struct s5p_mfc_ctx *ctx)
 		ctx->chroma_size =
 			ALIGN(ctx->chroma_size, S5P_FIMV_NV12MT_SALIGN);
 	}
+	ctx->stride[0] = ctx->buf_width;
+	ctx->stride[1] = ctx->buf_width;
 }
 
 /* Set registers for decoding temporary buffers */
