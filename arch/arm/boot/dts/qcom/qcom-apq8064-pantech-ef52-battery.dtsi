@@ -36,7 +36,7 @@
 	};
 
 	/* The vendor kernel bit-bangs both buses */
-	i2c-fuel-gauge {
+	i2c_fuel_gauge: i2c-fuel-gauge {
 		compatible = "i2c-gpio";
 		sda-gpios = <&tlmm_pinmux 37 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		scl-gpios = <&tlmm_pinmux 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
@@ -57,7 +57,7 @@
 		};
 	};
 
-	i2c-charger {
+	i2c_charger: i2c-charger {
 		compatible = "i2c-gpio";
 		sda-gpios = <&tlmm_pinmux 53 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		scl-gpios = <&tlmm_pinmux 54 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;

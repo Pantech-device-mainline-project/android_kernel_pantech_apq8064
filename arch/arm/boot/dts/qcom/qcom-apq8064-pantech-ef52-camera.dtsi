@@ -35,7 +35,7 @@
 	 * The pins belong to the I2C controller of GSBI4, but only behind a mux
 	 * that has no driver. There is little to say to the cameras.
 	 */
-	i2c-camera {
+	i2c_camera: i2c-camera {
 		compatible = "i2c-gpio";
 		sda-gpios = <&tlmm_pinmux 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		scl-gpios = <&tlmm_pinmux 11 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;

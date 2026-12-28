@@ -10,7 +10,7 @@
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 
 / {
-	i2c-amplifier {
+	i2c_amplifier: i2c-amplifier {
 		compatible = "i2c-gpio";
 		sda-gpios = <&tlmm_pinmux 71 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		scl-gpios = <&tlmm_pinmux 70 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;

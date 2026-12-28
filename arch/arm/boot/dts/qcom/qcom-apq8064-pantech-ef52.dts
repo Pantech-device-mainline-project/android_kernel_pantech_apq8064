@@ -32,6 +32,12 @@
 	chassis-type = "handset";
 
 	aliases {
+		i2c0 = &i2c_fuel_gauge;
+		i2c1 = &i2c_charger;
+		i2c2 = &gsbi1_i2c;
+		i2c3 = &gsbi3_i2c;
+		i2c4 = &i2c_amplifier;
+		i2c5 = &i2c_camera;
 		mmc0 = &sdcc1;
 		usb0 = &usb1;
 		usb1 = &usb_hsic;
