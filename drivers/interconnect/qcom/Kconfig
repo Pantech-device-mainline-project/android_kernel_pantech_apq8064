@@ -9,6 +9,16 @@ config INTERCONNECT_QCOM
 config INTERCONNECT_QCOM_BCM_VOTER
 	tristate
 
+config INTERCONNECT_QCOM_APQ8064
+	tristate "Qualcomm APQ8064 interconnect driver"
+	depends on INTERCONNECT_QCOM
+	depends on QCOM_CLK_RPM || COMPILE_TEST
+	depends on ARM || COMPILE_TEST
+	help
+	  This is a driver for the applications and multimedia fabrics and the
+	  memory of the Qualcomm APQ8064. It lowers their clocks to what the
+	  cores, the GPU and the display need.
+
 config INTERCONNECT_QCOM_ELIZA
 	tristate "Qualcomm Eliza interconnect driver"
 	depends on INTERCONNECT_QCOM_RPMH_POSSIBLE
