@@ -138,5 +138,6 @@
 
 /* Power domains, APQ8064 */
 #define VFE_GDSC					0
+#define VED_GDSC					1
 
 #endif
