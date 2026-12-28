@@ -1938,6 +1938,10 @@ static struct clk_branch vcodec_axi_a_clk = {
 		.enable_mask = BIT(25),
 		.hw.init = &(struct clk_init_data){
 			.name = "vcodec_axi_a_clk",
+			.parent_hws = (const struct clk_hw*[]){
+				&vcodec_axi_b_clk.clkr.hw
+			},
+			.num_parents = 1,
 			.ops = &clk_branch_ops,
 		},
 	},
@@ -1953,6 +1957,10 @@ static struct clk_branch vcodec_axi_clk = {
 		.enable_mask = BIT(19),
 		.hw.init = &(struct clk_init_data){
 			.name = "vcodec_axi_clk",
+			.parent_hws = (const struct clk_hw*[]){
+				&vcodec_axi_a_clk.clkr.hw
+			},
+			.num_parents = 1,
 			.ops = &clk_branch_ops,
 		},
 	},
@@ -3152,9 +3160,10 @@ static const struct qcom_cc_desc mmcc_apq8064_desc = {
 };
 
 /*
- * The power switch of the VFE. It has to be toggled with the resets of the
- * block asserted, and these only propagate while its clocks run.
+ * The power switches of the blocks. They have to be toggled with the resets of
+ * the block asserted, and these only propagate while its clocks run.
  */
+#define VED_GFS_CTL			0x0194
 #define VFE_GFS_CTL			0x0198
 #define GFS_CTL_CLAMP			BIT(5)
 #define GFS_CTL_ENABLE			BIT(8)
@@ -3162,9 +3171,27 @@ static const struct qcom_cc_desc mmcc_apq8064_desc = {
 struct mmcc_footswitch {
 	struct generic_pm_domain pd;
 	struct regmap *regmap;
+	unsigned int ctl;
+	struct clk_hw * const *clks;
+	unsigned int num_clks;
+	const unsigned int *resets;
+	unsigned int num_resets;
 };
 
 #define to_mmcc_footswitch(_pd) container_of(_pd, struct mmcc_footswitch, pd)
+
+static struct clk_hw * const ved_fs_clks[] = {
+	&vcodec_clk.clkr.hw,
+	&vcodec_ahb_clk.clkr.hw,
+	&vcodec_axi_b_clk.clkr.hw,
+	&vcodec_axi_a_clk.clkr.hw,
+	&vcodec_axi_clk.clkr.hw,
+};
+
+static const unsigned int ved_fs_resets[] = {
+	VCODEC_RESET, VCODEC_AHB_RESET, VCODEC_AXI_RESET, VCODEC_AXI_A_RESET,
+	VCODEC_AXI_B_RESET,
+};
 
 static struct clk_hw * const vfe_fs_clks[] = {
 	&vfe_clk.clkr.hw,
@@ -3176,12 +3203,12 @@ static const unsigned int vfe_fs_resets[] = {
 	VFE_RESET, VFE_AHB_RESET, VFE_AXI_RESET,
 };
 
-static int vfe_fs_enable_clocks(void)
+static int mmcc_fs_enable_clocks(struct mmcc_footswitch *fs)
 {
 	int i, ret;
 
-	for (i = 0; i < ARRAY_SIZE(vfe_fs_clks); i++) {
-		ret = clk_prepare_enable(vfe_fs_clks[i]->clk);
+	for (i = 0; i < fs->num_clks; i++) {
+		ret = clk_prepare_enable(fs->clks[i]->clk);
 		if (ret)
 			goto err;
 	}
@@ -3190,25 +3217,25 @@ static int vfe_fs_enable_clocks(void)
 
 err:
 	while (--i >= 0)
-		clk_disable_unprepare(vfe_fs_clks[i]->clk);
+		clk_disable_unprepare(fs->clks[i]->clk);
 
 	return ret;
 }
 
-static void vfe_fs_disable_clocks(void)
+static void mmcc_fs_disable_clocks(struct mmcc_footswitch *fs)
 {
 	int i;
 
-	for (i = ARRAY_SIZE(vfe_fs_clks) - 1; i >= 0; i--)
-		clk_disable_unprepare(vfe_fs_clks[i]->clk);
+	for (i = fs->num_clks - 1; i >= 0; i--)
+		clk_disable_unprepare(fs->clks[i]->clk);
 }
 
-static void vfe_fs_reset(struct mmcc_footswitch *fs, bool assert)
+static void mmcc_fs_reset(struct mmcc_footswitch *fs, bool assert)
 {
 	int i;
 
-	for (i = 0; i < ARRAY_SIZE(vfe_fs_resets); i++) {
-		const struct qcom_reset_map *map = &mmcc_apq8064_resets[vfe_fs_resets[i]];
+	for (i = 0; i < fs->num_resets; i++) {
+		const struct qcom_reset_map *map = &mmcc_apq8064_resets[fs->resets[i]];
 
 		regmap_update_bits(fs->regmap, map->reg, BIT(map->bit),
 				   assert ? BIT(map->bit) : 0);
@@ -3218,56 +3245,75 @@ static void vfe_fs_reset(struct mmcc_footswitch *fs, bool assert)
 	udelay(1);
 }
 
-static int vfe_fs_power_on(struct generic_pm_domain *pd)
+static int mmcc_fs_power_on(struct generic_pm_domain *pd)
 {
 	struct mmcc_footswitch *fs = to_mmcc_footswitch(pd);
 	int ret;
 
-	ret = vfe_fs_enable_clocks();
+	ret = mmcc_fs_enable_clocks(fs);
 	if (ret)
 		return ret;
 
-	vfe_fs_reset(fs, true);
+	mmcc_fs_reset(fs, true);
 
-	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_ENABLE, GFS_CTL_ENABLE);
+	regmap_update_bits(fs->regmap, fs->ctl, GFS_CTL_ENABLE, GFS_CTL_ENABLE);
 	/* Let the rail charge */
 	udelay(2);
-	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_CLAMP, 0);
+	regmap_update_bits(fs->regmap, fs->ctl, GFS_CTL_CLAMP, 0);
 
-	vfe_fs_reset(fs, false);
-	vfe_fs_disable_clocks();
+	mmcc_fs_reset(fs, false);
+	mmcc_fs_disable_clocks(fs);
 
 	return 0;
 }
 
-static int vfe_fs_power_off(struct generic_pm_domain *pd)
+static int mmcc_fs_power_off(struct generic_pm_domain *pd)
 {
 	struct mmcc_footswitch *fs = to_mmcc_footswitch(pd);
 	int ret;
 
-	ret = vfe_fs_enable_clocks();
+	ret = mmcc_fs_enable_clocks(fs);
 	if (ret)
 		return ret;
 
-	vfe_fs_reset(fs, true);
-	vfe_fs_disable_clocks();
+	mmcc_fs_reset(fs, true);
+	mmcc_fs_disable_clocks(fs);
 
-	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_CLAMP, GFS_CTL_CLAMP);
-	regmap_update_bits(fs->regmap, VFE_GFS_CTL, GFS_CTL_ENABLE, 0);
+	regmap_update_bits(fs->regmap, fs->ctl, GFS_CTL_CLAMP, GFS_CTL_CLAMP);
+	regmap_update_bits(fs->regmap, fs->ctl, GFS_CTL_ENABLE, 0);
 
 	return 0;
 }
+
+static struct mmcc_footswitch ved_fs = {
+	.pd = {
+		.name = "ved",
+		.power_on = mmcc_fs_power_on,
+		.power_off = mmcc_fs_power_off,
+	},
+	.ctl = VED_GFS_CTL,
+	.clks = ved_fs_clks,
+	.num_clks = ARRAY_SIZE(ved_fs_clks),
+	.resets = ved_fs_resets,
+	.num_resets = ARRAY_SIZE(ved_fs_resets),
+};
 
 static struct mmcc_footswitch vfe_fs = {
 	.pd = {
 		.name = "vfe",
-		.power_on = vfe_fs_power_on,
-		.power_off = vfe_fs_power_off,
+		.power_on = mmcc_fs_power_on,
+		.power_off = mmcc_fs_power_off,
 	},
+	.ctl = VFE_GFS_CTL,
+	.clks = vfe_fs_clks,
+	.num_clks = ARRAY_SIZE(vfe_fs_clks),
+	.resets = vfe_fs_resets,
+	.num_resets = ARRAY_SIZE(vfe_fs_resets),
 };
 
 static struct generic_pm_domain *mmcc_apq8064_domains[] = {
 	[VFE_GDSC] = &vfe_fs.pd,
+	[VED_GDSC] = &ved_fs.pd,
 };
 
 static struct genpd_onecell_data mmcc_apq8064_genpd = {
@@ -3275,36 +3321,44 @@ static struct genpd_onecell_data mmcc_apq8064_genpd = {
 	.num_domains = ARRAY_SIZE(mmcc_apq8064_domains),
 };
 
-static void mmcc_apq8064_remove_domains(void *data)
+static void mmcc_apq8064_remove_domain(void *pd)
 {
-	struct device *dev = data;
+	pm_genpd_remove(pd);
+}
 
-	of_genpd_del_provider(dev->of_node);
-	pm_genpd_remove(&vfe_fs.pd);
+static void mmcc_apq8064_del_provider(void *np)
+{
+	of_genpd_del_provider(np);
 }
 
 static int mmcc_apq8064_add_domains(struct device *dev, struct regmap *regmap)
 {
 	u32 val;
-	int ret;
+	int i, ret;
 
-	ret = regmap_read(regmap, VFE_GFS_CTL, &val);
-	if (ret)
-		return ret;
+	for (i = 0; i < ARRAY_SIZE(mmcc_apq8064_domains); i++) {
+		struct mmcc_footswitch *fs = to_mmcc_footswitch(mmcc_apq8064_domains[i]);
 
-	vfe_fs.regmap = regmap;
-	ret = pm_genpd_init(&vfe_fs.pd, NULL,
-			    (val & (GFS_CTL_ENABLE | GFS_CTL_CLAMP)) != GFS_CTL_ENABLE);
-	if (ret)
-		return ret;
+		ret = regmap_read(regmap, fs->ctl, &val);
+		if (ret)
+			return ret;
 
-	ret = of_genpd_add_provider_onecell(dev->of_node, &mmcc_apq8064_genpd);
-	if (ret) {
-		pm_genpd_remove(&vfe_fs.pd);
-		return ret;
+		fs->regmap = regmap;
+		ret = pm_genpd_init(&fs->pd, NULL,
+				    (val & (GFS_CTL_ENABLE | GFS_CTL_CLAMP)) != GFS_CTL_ENABLE);
+		if (ret)
+			return ret;
+
+		ret = devm_add_action_or_reset(dev, mmcc_apq8064_remove_domain, &fs->pd);
+		if (ret)
+			return ret;
 	}
 
-	return devm_add_action_or_reset(dev, mmcc_apq8064_remove_domains, dev);
+	ret = of_genpd_add_provider_onecell(dev->of_node, &mmcc_apq8064_genpd);
+	if (ret)
+		return ret;
+
+	return devm_add_action_or_reset(dev, mmcc_apq8064_del_provider, dev->of_node);
 }
 
 static const struct of_device_id mmcc_msm8960_match_table[] = {
