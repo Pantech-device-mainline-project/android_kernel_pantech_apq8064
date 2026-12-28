@@ -322,7 +322,7 @@ enum apq8064_functions {
 };
 
 static const char * const cam_mclk_groups[] = {
-	"gpio4" "gpio5"
+	"gpio2", "gpio4", "gpio5"
 };
 static const char * const codec_mic_i2s_groups[] = {
 	"gpio34", "gpio35", "gpio36", "gpio37", "gpio38"
@@ -508,10 +508,10 @@ static const struct pinfunction apq8064_functions[] = {
 static const struct msm_pingroup apq8064_groups[] = {
 	PINGROUP(0, mdp_vsync, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(1, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA),
-	PINGROUP(2, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA),
+	PINGROUP(2, NA, NA, NA, cam_mclk, NA, NA, NA, NA, NA, NA),
 	PINGROUP(3, NA, gp_clk_0a, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(4, NA, NA, cam_mclk, gp_clk_1a, NA, NA, NA, NA, NA, NA),
-	PINGROUP(5, NA, cam_mclk, NA, NA, NA, NA, NA, NA, NA, NA),
+	PINGROUP(5, cam_mclk, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(6, gsbi3, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(7, gsbi3, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(8, gsbi3, NA, NA, NA, NA, NA, NA, NA, NA, NA),
