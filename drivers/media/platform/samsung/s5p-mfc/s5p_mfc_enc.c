@@ -2667,6 +2667,10 @@ static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 		}
 	}
 
+	/* The queues were stopped, go on with the same instance */
+	if (!IS_MFCV6_PLUS(dev) && ctx->state == MFCINST_FINISHED)
+		ctx->state = MFCINST_RUNNING;
+
 	/* If context is ready then dev = work->data;schedule it to run */
 	if (s5p_mfc_ctx_ready(ctx))
 		set_work_bit_irqsave(ctx);
@@ -2688,7 +2692,9 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 		s5p_mfc_wait_for_done_ctx(ctx, S5P_MFC_R2H_CMD_FRAME_DONE_RET,
 					  0);
 	}
-	ctx->state = MFCINST_FINISHED;
+	/* Without the header, the next start still has to produce it */
+	if (IS_MFCV6_PLUS(dev) || ctx->state != MFCINST_GOT_INST)
+		ctx->state = MFCINST_FINISHED;
 	spin_lock_irqsave(&dev->irqlock, flags);
 	if (q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		s5p_mfc_cleanup_queue(&ctx->dst_queue, &ctx->vq_dst);
