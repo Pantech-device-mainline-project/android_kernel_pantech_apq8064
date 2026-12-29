@@ -21,6 +21,7 @@
 #include "clk-regmap.h"
 #include "clk-pll.h"
 #include "clk-rcg.h"
+#include "clk-vdd.h"
 #include "clk-branch.h"
 #include "reset.h"
 
@@ -39,6 +40,21 @@ enum {
 };
 
 #define F_MN(f, s, _m, _n) { .freq = f, .src = s, .m = _m, .n = _n }
+
+/*
+ * The rates that the low and the nominal level of VDDCX are enough for, on
+ * APQ8064. Only used where the clock controller of the cores has the supply.
+ */
+static const struct clk_vdd vdd_cam = { 64000000, 128000000 };
+static const struct clk_vdd vdd_csi = { 86000000, 178000000 };
+static const struct clk_vdd vdd_gfx2d = { 100000000, 200000000 };
+static const struct clk_vdd vdd_gfx3d = { 128000000, 325000000 };
+static const struct clk_vdd vdd_vcap = { 100000000, 200000000 };
+static const struct clk_vdd vdd_ijpeg = { 128000000, 266667000 };
+static const struct clk_vdd vdd_jpegd_rot = { 96000000, 200000000 };
+static const struct clk_vdd vdd_mdp_vfe = { 128000000, 266667000 };
+static const struct clk_vdd vdd_vcodec = { 100000000, 200000000 };
+static const struct clk_vdd vdd_vpe = { 76800000, 160000000 };
 
 static struct clk_pll pll2 = {
 	.l_reg = 0x320,
@@ -205,6 +221,7 @@ static struct clk_rcg camclk0_src = {
 	},
 	.freq_tbl = clk_tbl_cam,
 	.clkr = {
+		.vdd = &vdd_cam,
 		.enable_reg = 0x0140,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -257,6 +274,7 @@ static struct clk_rcg camclk1_src = {
 	},
 	.freq_tbl = clk_tbl_cam,
 	.clkr = {
+		.vdd = &vdd_cam,
 		.enable_reg = 0x0154,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -309,6 +327,7 @@ static struct clk_rcg camclk2_src = {
 	},
 	.freq_tbl = clk_tbl_cam,
 	.clkr = {
+		.vdd = &vdd_cam,
 		.enable_reg = 0x0220,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -367,6 +386,7 @@ static struct clk_rcg csi0_src = {
 	},
 	.freq_tbl = clk_tbl_csi,
 	.clkr = {
+		.vdd = &vdd_csi,
 		.enable_reg = 0x0040,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -435,6 +455,7 @@ static struct clk_rcg csi1_src = {
 	},
 	.freq_tbl = clk_tbl_csi,
 	.clkr = {
+		.vdd = &vdd_csi,
 		.enable_reg = 0x0024,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -503,6 +524,7 @@ static struct clk_rcg csi2_src = {
 	},
 	.freq_tbl = clk_tbl_csi,
 	.clkr = {
+		.vdd = &vdd_csi,
 		.enable_reg = 0x022c,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -759,6 +781,7 @@ static struct clk_rcg csiphytimer_src = {
 	},
 	.freq_tbl = clk_tbl_csiphytimer,
 	.clkr = {
+		.vdd = &vdd_csi,
 		.enable_reg = 0x0160,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -873,6 +896,7 @@ static struct clk_dyn_rcg gfx2d0_src = {
 	.mux_sel_bit = 11,
 	.freq_tbl = clk_tbl_gfx2d,
 	.clkr = {
+		.vdd = &vdd_gfx2d,
 		.enable_reg = 0x0060,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -935,6 +959,7 @@ static struct clk_dyn_rcg gfx2d1_src = {
 	.mux_sel_bit = 11,
 	.freq_tbl = clk_tbl_gfx2d,
 	.clkr = {
+		.vdd = &vdd_gfx2d,
 		.enable_reg = 0x0074,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1038,6 +1063,7 @@ static struct clk_dyn_rcg gfx3d_src = {
 	.mux_sel_bit = 11,
 	.freq_tbl = clk_tbl_gfx3d,
 	.clkr = {
+		.vdd = &vdd_gfx3d,
 		.enable_reg = 0x0080,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1118,6 +1144,7 @@ static struct clk_dyn_rcg vcap_src = {
 	.mux_sel_bit = 11,
 	.freq_tbl = clk_tbl_vcap,
 	.clkr = {
+		.vdd = &vdd_vcap,
 		.enable_reg = 0x0178,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1201,6 +1228,7 @@ static struct clk_rcg ijpeg_src = {
 	},
 	.freq_tbl = clk_tbl_ijpeg,
 	.clkr = {
+		.vdd = &vdd_ijpeg,
 		.enable_reg = 0x0098,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1251,6 +1279,7 @@ static struct clk_rcg jpegd_src = {
 	},
 	.freq_tbl = clk_tbl_jpegd,
 	.clkr = {
+		.vdd = &vdd_jpegd_rot,
 		.enable_reg = 0x00a4,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1333,6 +1362,7 @@ static struct clk_dyn_rcg mdp_src = {
 	.mux_sel_bit = 11,
 	.freq_tbl = clk_tbl_mdp,
 	.clkr = {
+		.vdd = &vdd_mdp_vfe,
 		.enable_reg = 0x00c0,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1438,6 +1468,7 @@ static struct clk_dyn_rcg rot_src = {
 	.mux_sel_bit = 30,
 	.freq_tbl = clk_tbl_rot,
 	.clkr = {
+		.vdd = &vdd_jpegd_rot,
 		.enable_reg = 0x00e0,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1686,6 +1717,7 @@ static struct clk_dyn_rcg vcodec_src = {
 	.mux_sel_bit = 13,
 	.freq_tbl = clk_tbl_vcodec,
 	.clkr = {
+		.vdd = &vdd_vcodec,
 		.enable_reg = 0x00f8,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1739,6 +1771,7 @@ static struct clk_rcg vpe_src = {
 	},
 	.freq_tbl = clk_tbl_vpe,
 	.clkr = {
+		.vdd = &vdd_vpe,
 		.enable_reg = 0x0110,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){
@@ -1810,6 +1843,7 @@ static struct clk_rcg vfe_src = {
 	},
 	.freq_tbl = clk_tbl_vfe,
 	.clkr = {
+		.vdd = &vdd_mdp_vfe,
 		.enable_reg = 0x0104,
 		.enable_mask = BIT(2),
 		.hw.init = &(struct clk_init_data){

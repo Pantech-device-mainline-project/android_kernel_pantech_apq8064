@@ -21,9 +21,28 @@
 #include "clk-regmap.h"
 #include "clk-pll.h"
 #include "clk-rcg.h"
+#include "clk-vdd.h"
 #include "clk-branch.h"
 #include "clk-hfpll.h"
 #include "reset.h"
+
+/*
+ * The rates that the low and the nominal level of VDDCX are enough for, on
+ * APQ8064. Only used where the clock controller of the cores has the supply.
+ */
+static const struct clk_vdd vdd_uart = { 32000000, 64000000 };
+static const struct clk_vdd vdd_qup = { 24000000, 52000000 };
+static const struct clk_vdd vdd_gp = { 100000000, 200000000 };
+static const struct clk_vdd vdd_prng = { 32000000, 64000000 };
+static const struct clk_vdd vdd_sdc1 = { 100000000, 200000000 };
+static const struct clk_vdd vdd_sdc2 = { 52000000, 104000000 };
+static const struct clk_vdd vdd_sdc3 = { 104000000, 208000000 };
+static const struct clk_vdd vdd_sdc45 = { 33000000, 67000000 };
+static const struct clk_vdd vdd_tsif_ref = { 27000000, 54000000 };
+static const struct clk_vdd vdd_usb = { 0, 64000000 };
+static const struct clk_vdd vdd_usb_hsic = { 60000000, 60000000 };
+static const struct clk_vdd vdd_ce3 = { 57000000, 120000000 };
+static const struct clk_vdd vdd_sata = { 50000000, 100000000 };
 
 static struct clk_pll pll3 = {
 	.l_reg = 0x3164,
@@ -381,6 +400,7 @@ static struct clk_rcg gsbi1_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x29d4,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -432,6 +452,7 @@ static struct clk_rcg gsbi2_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x29f4,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -483,6 +504,7 @@ static struct clk_rcg gsbi3_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2a14,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -534,6 +556,7 @@ static struct clk_rcg gsbi4_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2a34,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -585,6 +608,7 @@ static struct clk_rcg gsbi5_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2a54,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -636,6 +660,7 @@ static struct clk_rcg gsbi6_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2a74,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -687,6 +712,7 @@ static struct clk_rcg gsbi7_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2a94,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -738,6 +764,7 @@ static struct clk_rcg gsbi8_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2ab4,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -789,6 +816,7 @@ static struct clk_rcg gsbi9_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2ad4,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -840,6 +868,7 @@ static struct clk_rcg gsbi10_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2af4,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -891,6 +920,7 @@ static struct clk_rcg gsbi11_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2b14,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -942,6 +972,7 @@ static struct clk_rcg gsbi12_uart_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_uart,
 	.clkr = {
+		.vdd = &vdd_uart,
 		.enable_reg = 0x2b34,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1006,6 +1037,7 @@ static struct clk_rcg gsbi1_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x29cc,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1057,6 +1089,7 @@ static struct clk_rcg gsbi2_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x29ec,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1108,6 +1141,7 @@ static struct clk_rcg gsbi3_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2a0c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1159,6 +1193,7 @@ static struct clk_rcg gsbi4_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2a2c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1210,6 +1245,7 @@ static struct clk_rcg gsbi5_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2a4c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1261,6 +1297,7 @@ static struct clk_rcg gsbi6_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2a6c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1312,6 +1349,7 @@ static struct clk_rcg gsbi7_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2a8c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1363,6 +1401,7 @@ static struct clk_rcg gsbi8_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2aac,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1414,6 +1453,7 @@ static struct clk_rcg gsbi9_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2acc,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1465,6 +1505,7 @@ static struct clk_rcg gsbi10_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2aec,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1516,6 +1557,7 @@ static struct clk_rcg gsbi11_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2b0c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1567,6 +1609,7 @@ static struct clk_rcg gsbi12_qup_src = {
 	},
 	.freq_tbl = clk_tbl_gsbi_qup,
 	.clkr = {
+		.vdd = &vdd_qup,
 		.enable_reg = 0x2b2c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1631,6 +1674,7 @@ static struct clk_rcg gp0_src = {
 	},
 	.freq_tbl = clk_tbl_gp,
 	.clkr = {
+		.vdd = &vdd_gp,
 		.enable_reg = 0x2d24,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1682,6 +1726,7 @@ static struct clk_rcg gp1_src = {
 	},
 	.freq_tbl = clk_tbl_gp,
 	.clkr = {
+		.vdd = &vdd_gp,
 		.enable_reg = 0x2d44,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1733,6 +1778,7 @@ static struct clk_rcg gp2_src = {
 	},
 	.freq_tbl = clk_tbl_gp,
 	.clkr = {
+		.vdd = &vdd_gp,
 		.enable_reg = 0x2d64,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1789,6 +1835,7 @@ static struct clk_rcg prng_src = {
 		.parent_map = gcc_pxo_pll8_map,
 	},
 	.clkr = {
+		.vdd = &vdd_prng,
 		.hw.init = &(struct clk_init_data){
 			.name = "prng_src",
 			.parent_data = gcc_pxo_pll8,
@@ -1851,6 +1898,7 @@ static struct clk_rcg sdc1_src = {
 	},
 	.freq_tbl = clk_tbl_sdc,
 	.clkr = {
+		.vdd = &vdd_sdc1,
 		.enable_reg = 0x282c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1901,6 +1949,7 @@ static struct clk_rcg sdc2_src = {
 	},
 	.freq_tbl = clk_tbl_sdc,
 	.clkr = {
+		.vdd = &vdd_sdc2,
 		.enable_reg = 0x284c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -1951,6 +2000,7 @@ static struct clk_rcg sdc3_src = {
 	},
 	.freq_tbl = clk_tbl_sdc,
 	.clkr = {
+		.vdd = &vdd_sdc3,
 		.enable_reg = 0x286c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2001,6 +2051,7 @@ static struct clk_rcg sdc4_src = {
 	},
 	.freq_tbl = clk_tbl_sdc,
 	.clkr = {
+		.vdd = &vdd_sdc45,
 		.enable_reg = 0x288c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2051,6 +2102,7 @@ static struct clk_rcg sdc5_src = {
 	},
 	.freq_tbl = clk_tbl_sdc,
 	.clkr = {
+		.vdd = &vdd_sdc45,
 		.enable_reg = 0x28ac,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2106,6 +2158,7 @@ static struct clk_rcg tsif_ref_src = {
 	},
 	.freq_tbl = clk_tbl_tsif_ref,
 	.clkr = {
+		.vdd = &vdd_tsif_ref,
 		.enable_reg = 0x2710,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2162,6 +2215,7 @@ static struct clk_rcg usb_hs1_xcvr_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb,
 		.enable_reg = 0x290c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2213,6 +2267,7 @@ static struct clk_rcg usb_hs3_xcvr_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb,
 		.enable_reg = 0x370c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2264,6 +2319,7 @@ static struct clk_rcg usb_hs4_xcvr_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb,
 		.enable_reg = 0x372c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2315,6 +2371,7 @@ static struct clk_rcg usb_hsic_xcvr_fs_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb_hsic,
 		.enable_reg = 0x2928,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2430,6 +2487,7 @@ static struct clk_rcg usb_fs1_xcvr_fs_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb,
 		.enable_reg = 0x2968,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2499,6 +2557,7 @@ static struct clk_rcg usb_fs2_xcvr_fs_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
+		.vdd = &vdd_usb,
 		.enable_reg = 0x2988,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
@@ -2989,6 +3048,7 @@ static struct clk_rcg ce3_src = {
 	},
 	.freq_tbl = clk_tbl_ce3,
 	.clkr = {
+		.vdd = &vdd_ce3,
 		.enable_reg = 0x36c0,
 		.enable_mask = BIT(7),
 		.hw.init = &(struct clk_init_data){
@@ -3055,6 +3115,7 @@ static struct clk_rcg sata_clk_src = {
 	},
 	.freq_tbl = clk_tbl_sata_ref,
 	.clkr = {
+		.vdd = &vdd_sata,
 		.enable_reg = 0x2c08,
 		.enable_mask = BIT(7),
 		.hw.init = &(struct clk_init_data){
