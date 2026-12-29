@@ -212,10 +212,13 @@
 			bias-pull-down;
 		};
 
-		/* VDDMX, must not be lower than VDDCX */
+		/*
+		 * VDDMX. The L2 cache keeps it at the level it asks VDDCX for,
+		 * and as in the vendor kernel, the GPU does not ask for it.
+		 */
 		pm8921_l24: l24 {
 			regulator-always-on;
-			regulator-min-microvolt = <1150000>;
+			regulator-min-microvolt = <1050000>;
 			regulator-max-microvolt = <1150000>;
 			bias-pull-down;
 		};

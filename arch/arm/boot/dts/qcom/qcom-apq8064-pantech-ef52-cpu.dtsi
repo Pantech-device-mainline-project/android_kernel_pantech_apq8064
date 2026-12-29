@@ -66,6 +66,7 @@
 	clocks = <&kraitcc 4>;
 	operating-points-v2 = <&l2_opp_table>;
 	vddcx-supply = <&pm8921_s3>;
+	vddmx-supply = <&pm8921_l24>;
 	/* The cores reach the memory through the cache */
 	interconnects = <&afab AFAB_MAS_AMPSS_M0 &afab AFAB_SLV_EBI_CH0>;
 };
