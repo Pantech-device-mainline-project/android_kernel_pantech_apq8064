@@ -48,6 +48,12 @@
 			qcom,switch-mode-frequency = <4800000>;
 			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
 			bias-pull-down;
+
+			/* Enough to keep the state while all is powered down */
+			regulator-state-mem {
+				regulator-on-in-suspend;
+				regulator-suspend-microvolt = <500000>;
+			};
 		};
 
 		pm8921_s4: s4 {
@@ -221,6 +227,12 @@
 			regulator-min-microvolt = <1050000>;
 			regulator-max-microvolt = <1150000>;
 			bias-pull-down;
+
+			/* Enough to keep the state while all is powered down */
+			regulator-state-mem {
+				regulator-on-in-suspend;
+				regulator-suspend-microvolt = <750000>;
+			};
 		};
 
 		/* Audio codec */
