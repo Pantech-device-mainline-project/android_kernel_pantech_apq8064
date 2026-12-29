@@ -33,6 +33,9 @@
 
 #define INT_STATUS_ADDR		0x363c
 
+/* Of APQ8064, which has the enable bits of two more sensors in CNTL_ADDR there */
+#define STATUS_CNTL_ADDR_8064	0x3660
+
 #define S0_STATUS_OFF		0x3628
 #define S1_STATUS_OFF		0x362c
 #define S2_STATUS_OFF		0x3630
@@ -256,8 +259,46 @@ static const struct reg_field tsens_8960_regfields[MAX_REGFIELDS] = {
 	[TRDY] = REG_FIELD(INT_STATUS_ADDR, 7, 7),
 };
 
+static const struct reg_field tsens_8064_low_int_clear =
+	REG_FIELD(STATUS_CNTL_ADDR_8064, 1, 1);
+static const struct reg_field tsens_8064_up_int_clear =
+	REG_FIELD(STATUS_CNTL_ADDR_8064, 2, 2);
+
+static int init_8064(struct tsens_priv *priv)
+{
+	struct regmap_field *low, *up;
+	int ret;
+
+	ret = init_common(priv);
+	if (ret)
+		return ret;
+
+	low = devm_regmap_field_alloc(priv->dev, priv->tm_map, tsens_8064_low_int_clear);
+	if (IS_ERR(low))
+		return PTR_ERR(low);
+
+	up = devm_regmap_field_alloc(priv->dev, priv->tm_map, tsens_8064_up_int_clear);
+	if (IS_ERR(up))
+		return PTR_ERR(up);
+
+	priv->rf[LOW_INT_CLEAR_0] = low;
+	priv->rf[UP_INT_CLEAR_0] = up;
+
+	return 0;
+}
+
 static const struct tsens_ops ops_8960 = {
 	.init		= init_common,
+	.calibrate	= calibrate_8960,
+	.get_temp	= get_temp_common,
+	.enable		= enable_8960,
+	.disable	= disable_8960,
+	.suspend	= suspend_8960,
+	.resume		= resume_8960,
+};
+
+static const struct tsens_ops ops_8064 = {
+	.init		= init_8064,
 	.calibrate	= calibrate_8960,
 	.get_temp	= get_temp_common,
 	.enable		= enable_8960,
@@ -280,6 +321,13 @@ static struct tsens_features tsens_8960_feat = {
 struct tsens_plat_data data_8960 = {
 	.num_sensors	= 11,
 	.ops		= &ops_8960,
+	.feat		= &tsens_8960_feat,
+	.fields		= tsens_8960_regfields,
+};
+
+struct tsens_plat_data data_8064 = {
+	.num_sensors	= 11,
+	.ops		= &ops_8064,
 	.feat		= &tsens_8960_feat,
 	.fields		= tsens_8960_regfields,
 };

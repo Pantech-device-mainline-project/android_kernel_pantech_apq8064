@@ -1159,6 +1159,9 @@ static SIMPLE_DEV_PM_OPS(tsens_pm_ops, tsens_suspend, tsens_resume);
 
 static const struct of_device_id tsens_table[] = {
 	{
+		.compatible = "qcom,apq8064-tsens",
+		.data = &data_8064,
+	}, {
 		.compatible = "qcom,ipq5018-tsens",
 		.data = &data_ipq5018,
 	}, {
