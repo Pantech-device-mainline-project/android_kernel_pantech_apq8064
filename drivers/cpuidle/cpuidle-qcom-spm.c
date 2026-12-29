@@ -24,6 +24,7 @@
 #include <soc/qcom/spm.h>
 
 #include <asm/cacheflush.h>
+#include <asm/krait-l2-accessors.h>
 #include <asm/proc-fns.h>
 #include <asm/suspend.h>
 
@@ -47,7 +48,7 @@ struct cpuidle_qcom_spm_data {
  */
 struct qcom_system_sleep {
 	struct spm_driver_data *l2_spm;
-	/* How the L2 cache goes down: with GDHS it keeps what is in it */
+	/* How the L2 cache goes down */
 	enum pm_sleep_mode l2_mode;
 	/* In the power domain of the MPM */
 	struct device *dev;
@@ -57,7 +58,21 @@ struct qcom_system_sleep {
 	struct cpumask cpus_down;
 	bool down;
 	unsigned int count;
+	/* The clock selection is in the L2 cache and does not survive it */
+	bool loses_clocks;
+	u32 clocks[5];
 };
+
+/* The clock selection of the four CPUs and of the L2 cache */
+static const u32 qcom_krait_clock_regs[] = {
+	0x4501, 0x5501, 0x6501, 0x7501, 0x0500,
+};
+
+/*
+ * Without it the CPUs come back on the bus clock, whatever they went down on.
+ * This is the voltage they need for that.
+ */
+#define QCOM_KRAIT_BUS_CLOCK_UV		1000000
 
 /* Whether suspend-to-idle puts the whole system to sleep */
 static bool system_sleep = true;
@@ -78,6 +93,7 @@ static int qcom_pm_collapse_system(unsigned long cpu)
 	struct qcom_system_sleep *sys = &qcom_system;
 	u32 flags = QCOM_SCM_CPU_PWR_DOWN_L2_ON;
 	u32 id = QCOM_PC_HANDOFF_ID(cpu);
+	int i;
 
 	raw_spin_lock(&sys->lock);
 	cpumask_set_cpu(cpu, &sys->cpus_down);
@@ -88,6 +104,8 @@ static int qcom_pm_collapse_system(unsigned long cpu)
 		sys->count++;
 		if (sys->l2_mode == PM_SLEEP_MODE_PC)
 			flags = QCOM_SCM_CPU_PWR_DOWN_L2_OFF;
+		for (i = 0; sys->loses_clocks && i < ARRAY_SIZE(sys->clocks); i++)
+			sys->clocks[i] = krait_get_l2_indirect_reg(qcom_krait_clock_regs[i]);
 	}
 
 	/*
@@ -118,7 +136,10 @@ static int qcom_cpu_system_pc(struct spm_driver_data *drv)
 {
 	struct qcom_system_sleep *sys = &qcom_system;
 	unsigned int cpu = smp_processor_id();
-	int ret;
+	int i, ret;
+
+	if (sys->loses_clocks)
+		spm_hold_voltage(drv, QCOM_KRAIT_BUS_CLOCK_UV);
 
 	/* With its part of the handshake with the RPM */
 	spm_set_low_power_mode(drv, PM_SLEEP_MODE_PC);
@@ -129,11 +150,17 @@ static int qcom_cpu_system_pc(struct spm_driver_data *drv)
 	raw_spin_lock(&sys->lock);
 	cpumask_clear_cpu(cpu, &sys->cpus_down);
 	if (sys->down) {
+		for (i = 0; sys->loses_clocks && i < ARRAY_SIZE(sys->clocks); i++)
+			krait_set_l2_indirect_reg(qcom_krait_clock_regs[i],
+						  sys->clocks[i]);
 		spm_disable_low_power_mode(sys->l2_spm);
 		dev_pm_genpd_resume(sys->dev);
 		sys->down = false;
 	}
 	raw_spin_unlock(&sys->lock);
+
+	if (sys->loses_clocks)
+		spm_release_voltage(drv);
 
 	return ret;
 }
@@ -343,7 +370,8 @@ static int qcom_system_sleep_init(struct device *dev)
 	dev_pm_syscore_device(dev, true);
 
 	sys->l2_spm = l2_spm;
-	sys->l2_mode = is_8064 ? PM_SLEEP_MODE_GDHS : PM_SLEEP_MODE_PC;
+	sys->l2_mode = PM_SLEEP_MODE_PC;
+	sys->loses_clocks = is_8064;
 	sys->handoff_lock = locks ? locks + QCOM_PC_HANDOFF_LOCK : NULL;
 	sys->dev = dev;
 

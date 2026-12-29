@@ -125,6 +125,7 @@ config ARM_QCOM_SPM_CPUIDLE
 	select ARM_CPU_SUSPEND
 	select CPU_IDLE_MULTIPLE_DRIVERS
 	select DT_IDLE_STATES
+	select KRAIT_L2_ACCESSORS
 	help
 	  Select this to enable cpuidle for Qualcomm processors.
 	  The Subsystem Power Manager (SPM) controls low power modes for the
