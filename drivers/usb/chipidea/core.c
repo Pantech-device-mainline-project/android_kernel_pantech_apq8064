@@ -482,6 +482,10 @@ int hw_device_reset(struct ci_hdrc *ci)
 {
 	int ret;
 
+	if (ci->platdata->notify_event)
+		ci->platdata->notify_event(ci,
+			CI_HDRC_CONTROLLER_PRE_RESET_EVENT);
+
 	/* should flush & stop before reset */
 	hw_write(ci, OP_ENDPTFLUSH, ~0, ~0);
 	hw_write(ci, OP_USBCMD, USBCMD_RS, 0);

@@ -34,6 +34,9 @@
 #define HS_PHY_DIG_CLAMP_N		BIT(16)
 #define HS_PHY_POR_ASSERT		BIT(0)
 
+/* The controller is still used for a moment after it was stopped */
+#define CI_HDRC_MSM_CORE_OFF_MS		1000
+
 struct ci_hdrc_msm {
 	struct platform_device *ci;
 	struct clk *core_clk;
@@ -43,6 +46,9 @@ struct ci_hdrc_msm {
 	struct icc_path *icc_path;
 	struct ci_hdrc_platform_data pdata;
 	struct reset_controller_dev rcdev;
+	struct delayed_work core_off_work;
+	struct mutex core_lock;		/* protects core_on */
+	bool core_on;
 	bool secondary_phy;
 	bool hsic;
 	void __iomem *base;
@@ -79,6 +85,33 @@ static const struct reset_control_ops ci_hdrc_msm_reset_ops = {
 	.reset = ci_hdrc_msm_por_reset,
 };
 
+static int ci_hdrc_msm_set_core(struct ci_hdrc_msm *ci, bool on)
+{
+	int ret = 0;
+
+	guard(mutex)(&ci->core_lock);
+
+	if (ci->core_on == on)
+		return 0;
+
+	if (on)
+		ret = clk_prepare_enable(ci->core_clk);
+	else
+		clk_disable_unprepare(ci->core_clk);
+	if (!ret)
+		ci->core_on = on;
+
+	return ret;
+}
+
+static void ci_hdrc_msm_core_off_work(struct work_struct *work)
+{
+	struct ci_hdrc_msm *ci = container_of(to_delayed_work(work),
+					      struct ci_hdrc_msm, core_off_work);
+
+	ci_hdrc_msm_set_core(ci, false);
+}
+
 static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 {
 	struct device *dev = ci->dev->parent;
@@ -86,6 +119,12 @@ static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 	int ret;
 
 	switch (event) {
+	case CI_HDRC_CONTROLLER_PRE_RESET_EVENT:
+		cancel_delayed_work_sync(&msm_ci->core_off_work);
+		ret = ci_hdrc_msm_set_core(msm_ci, true);
+		if (ret)
+			dev_err(dev, "failed to enable the core clock: %d\n", ret);
+		return ret;
 	case CI_HDRC_CONTROLLER_RESET_EVENT:
 		dev_dbg(dev, "CI_HDRC_CONTROLLER_RESET_EVENT received\n");
 
@@ -136,6 +175,13 @@ static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 		phy_power_off(ci->phy);
 		phy_exit(ci->phy);
 		icc_set_bw(msm_ci->icc_path, 0, 0);
+		/*
+		 * A gadget without a cable: the core clock would keep the
+		 * voltage of the digital core up.
+		 */
+		if (ci->role == CI_ROLE_GADGET)
+			schedule_delayed_work(&msm_ci->core_off_work,
+				msecs_to_jiffies(CI_HDRC_MSM_CORE_OFF_MS));
 		break;
 	default:
 		dev_dbg(dev, "unknown ci_hdrc event\n");
@@ -182,6 +228,7 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 {
 	struct ci_hdrc_msm *ci;
 	struct platform_device *plat_ci;
+	struct ci_hdrc *hdrc;
 	struct clk *clk;
 	struct reset_control *reset;
 	int ret;
@@ -193,6 +240,8 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	if (!ci)
 		return -ENOMEM;
 	platform_set_drvdata(pdev, ci);
+	mutex_init(&ci->core_lock);
+	INIT_DELAYED_WORK(&ci->core_off_work, ci_hdrc_msm_core_off_work);
 
 	ci->pdata.name = "ci_hdrc_msm";
 	ci->pdata.capoffset = DEF_CAPOFFSET;
@@ -243,7 +292,7 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = clk_prepare_enable(ci->core_clk);
+	ret = ci_hdrc_msm_set_core(ci, true);
 	if (ret)
 		goto err_core;
 
@@ -288,6 +337,12 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 
 	ci->ci = plat_ci;
 
+	/* Nothing resets it before the first cable and gadget driver */
+	hdrc = platform_get_drvdata(plat_ci);
+	if (hdrc && hdrc->role == CI_ROLE_GADGET && !hdrc->driver)
+		schedule_delayed_work(&ci->core_off_work,
+				      msecs_to_jiffies(CI_HDRC_MSM_CORE_OFF_MS));
+
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_no_callbacks(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
@@ -297,7 +352,8 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 err_mux:
 	clk_disable_unprepare(ci->iface_clk);
 err_iface:
-	clk_disable_unprepare(ci->core_clk);
+	cancel_delayed_work_sync(&ci->core_off_work);
+	ci_hdrc_msm_set_core(ci, false);
 err_core:
 	clk_disable_unprepare(ci->bus_clk);
 	return ret;
@@ -310,7 +366,8 @@ static void ci_hdrc_msm_remove(struct platform_device *pdev)
 	pm_runtime_disable(&pdev->dev);
 	ci_hdrc_remove_device(ci->ci);
 	clk_disable_unprepare(ci->iface_clk);
-	clk_disable_unprepare(ci->core_clk);
+	cancel_delayed_work_sync(&ci->core_off_work);
+	ci_hdrc_msm_set_core(ci, false);
 	clk_disable_unprepare(ci->bus_clk);
 }
 
