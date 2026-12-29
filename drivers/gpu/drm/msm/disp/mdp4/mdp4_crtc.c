@@ -28,6 +28,9 @@
 /* It keeps this apart from the others, plus 15 %, in steps of this size */
 #define MDP4_AVG_BW_STEP	SZ_64M
 
+/* How long after a frame a command mode panel is left to its own memory */
+#define MDP4_IDLE_MS		100
+
 struct mdp4_crtc {
 	struct drm_crtc base;
 	char name[8];
@@ -84,6 +87,10 @@ struct mdp4_crtc {
 	atomic_t kicked;
 	struct mdp_irq dma_done;
 	wait_queue_head_t dma_done_wq;
+
+	/* Between the frames the clocks and the bandwidth are let go */
+	struct delayed_work idle_work;
+	bool idle;
 };
 #define to_mdp4_crtc(x) container_of(x, struct mdp4_crtc, base)
 
@@ -99,6 +106,41 @@ static void request_pending(struct drm_crtc *crtc, uint32_t pending)
 
 	atomic_or(pending, &mdp4_crtc->pending);
 	mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->vblank);
+}
+
+static void mdp4_crtc_idle_work(struct work_struct *work)
+{
+	struct mdp4_crtc *mdp4_crtc = container_of(to_delayed_work(work),
+						   struct mdp4_crtc, idle_work);
+	struct mdp4_kms *mdp4_kms = get_kms(&mdp4_crtc->base);
+
+	/* The transfer or the TE that completes the flip is still to come */
+	if (atomic_read(&mdp4_crtc->kicked) || atomic_read(&mdp4_crtc->pending)) {
+		schedule_delayed_work(&mdp4_crtc->idle_work,
+				      msecs_to_jiffies(MDP4_IDLE_MS));
+		return;
+	}
+
+	/* The last interrupt may not have left the registers yet */
+	synchronize_irq(mdp4_kms->base.base.irq);
+
+	mdp4_disable(mdp4_kms);
+	icc_set_bw(mdp4_crtc->icc_path, 0, 0);
+	mdp4_crtc->idle = true;
+}
+
+/* Before anything of a frame, the commits of a CRTC do not overlap */
+static void mdp4_crtc_leave_idle(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+
+	cancel_delayed_work_sync(&mdp4_crtc->idle_work);
+	if (!mdp4_crtc->idle)
+		return;
+
+	icc_set_bw(mdp4_crtc->icc_path, mdp4_crtc->avg_bw, MDP4_PEAK_BW);
+	mdp4_enable(get_kms(crtc));
+	mdp4_crtc->idle = false;
 }
 
 static void crtc_flush(struct drm_crtc *crtc)
@@ -347,6 +389,8 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 	if (WARN_ON(!mdp4_crtc->enabled))
 		return;
 
+	mdp4_crtc_leave_idle(crtc);
+
 	/* Disable/save vblank irq handling before power is disabled */
 	drm_crtc_vblank_off(crtc);
 
@@ -369,6 +413,10 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 static void mdp4_crtc_atomic_enable(struct drm_crtc *crtc,
 				    struct drm_atomic_commit *state)
 {
+	/* The TE would keep the clocks on for that long after a frame */
+	const struct drm_vblank_crtc_config cmd_mode_config = {
+		.offdelay_ms = MDP4_IDLE_MS,
+	};
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
 	struct mdp4_kms *mdp4_kms = get_kms(crtc);
 
@@ -381,7 +429,10 @@ static void mdp4_crtc_atomic_enable(struct drm_crtc *crtc,
 	mdp4_enable(mdp4_kms);
 
 	/* Restore vblank irq handling after power is enabled */
-	drm_crtc_vblank_on(crtc);
+	if (mdp4_crtc->cmd_mode)
+		drm_crtc_vblank_on_config(crtc, &cmd_mode_config);
+	else
+		drm_crtc_vblank_on(crtc);
 
 	mdp_irq_register(&mdp4_kms->base, &mdp4_crtc->err);
 
@@ -703,6 +754,7 @@ void mdp4_crtc_kickoff(struct drm_crtc *crtc)
 	if (!mdp4_crtc->cmd_mode || !mdp4_crtc->enabled)
 		return;
 
+	mdp4_crtc_leave_idle(crtc);
 	mdp4_crtc_wait_for_dma_done(crtc);
 
 	atomic_set(&mdp4_crtc->kicked, 1);
@@ -722,6 +774,9 @@ void mdp4_crtc_kickoff(struct drm_crtc *crtc)
 		complete_flip(crtc, NULL);
 	else
 		request_pending(crtc, PENDING_FLIP);
+
+	schedule_delayed_work(&mdp4_crtc->idle_work,
+			      msecs_to_jiffies(MDP4_IDLE_MS));
 }
 
 static void mdp4_crtc_wait_for_dma_done(struct drm_crtc *crtc)
@@ -828,8 +883,14 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 /* Before anything of the next frame is written */
 void mdp4_crtc_prepare_commit(struct drm_crtc *crtc)
 {
-	if (to_mdp4_crtc(crtc)->cmd_mode)
-		mdp4_crtc_wait_for_dma_done(crtc);
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+
+	if (!mdp4_crtc->cmd_mode)
+		return;
+
+	if (mdp4_crtc->enabled)
+		mdp4_crtc_leave_idle(crtc);
+	mdp4_crtc_wait_for_dma_done(crtc);
 }
 
 void mdp4_crtc_wait_for_commit_done(struct drm_crtc *crtc)
@@ -882,6 +943,7 @@ struct drm_crtc *mdp4_crtc_init(struct drm_device *dev,
 	mdp4_crtc->dma_done.irqmask = dma2irq(mdp4_crtc->dma);
 	mdp4_crtc->dma_done.irq = mdp4_crtc_dma_done_irq;
 	init_waitqueue_head(&mdp4_crtc->dma_done_wq);
+	INIT_DELAYED_WORK(&mdp4_crtc->idle_work, mdp4_crtc_idle_work);
 
 	mdp4_crtc->err.irqmask = dma2err(mdp4_crtc->dma);
 	mdp4_crtc->err.irq = mdp4_crtc_err_irq;
