@@ -579,6 +579,26 @@ static void wcn36xx_update_bmps(struct wcn36xx *wcn, struct ieee80211_vif *vif)
 		wcn36xx_pmc_exit_bmps_state(wcn, vif);
 }
 
+/*
+ * The firmware takes these as it enters BMPS, and with the power save left to
+ * it a station is there already: have it enter anew.
+ */
+static int wcn36xx_update_power_params(struct wcn36xx *wcn,
+				       struct ieee80211_vif *vif, bool suspend)
+{
+	struct wcn36xx_vif *vif_priv = wcn36xx_vif_to_priv(vif);
+	int ret;
+
+	if (ieee80211_hw_check(wcn->hw, SUPPORTS_DYNAMIC_PS) &&
+	    vif_priv->pw_state == WCN36XX_BMPS)
+		wcn36xx_pmc_exit_bmps_state(wcn, vif);
+
+	ret = wcn36xx_smd_set_power_params(wcn, suspend);
+	wcn36xx_update_bmps(wcn, vif);
+
+	return ret;
+}
+
 static void wcn36xx_change_opchannel(struct wcn36xx *wcn, int ch)
 {
 	struct ieee80211_vif *vif = NULL;
@@ -1426,7 +1446,7 @@ static int wcn36xx_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wow)
 			if (ret)
 				goto out;
 		}
-		ret = wcn36xx_smd_set_power_params(wcn, true);
+		ret = wcn36xx_update_power_params(wcn, vif, true);
 		if (ret)
 			goto out;
 		ret = wcn36xx_smd_wlan_host_suspend_ind(wcn);
@@ -1470,7 +1490,7 @@ static int wcn36xx_resume(struct ieee80211_hw *hw)
 	vif = wcn36xx_get_first_assoc_vif(wcn);
 	if (vif) {
 		wcn36xx_smd_host_resume(wcn);
-		wcn36xx_smd_set_power_params(wcn, false);
+		wcn36xx_update_power_params(wcn, vif, false);
 		vif_priv = wcn36xx_vif_to_priv(vif);
 		if (vif_priv->rekey_data.valid) {
 			wcn36xx_smd_gtk_offload_get_info(wcn, vif);
