@@ -1502,15 +1502,15 @@
 
 			afab: interconnect-afab {
 				compatible = "qcom,apq8064-afab";
-				clocks = <&rpmcc RPM_APPS_FABRIC_CLK>,
-					 <&rpmcc RPM_EBI1_CLK>;
+				clocks = <&rpmcc RPM_APPS_FABRIC_A_CLK>,
+					 <&rpmcc RPM_EBI1_A_CLK>;
 				clock-names = "bus", "mem";
 				#interconnect-cells = <1>;
 			};
 
 			mmfab: interconnect-mmfab {
 				compatible = "qcom,apq8064-mmfab";
-				clocks = <&rpmcc RPM_MM_FABRIC_CLK>;
+				clocks = <&rpmcc RPM_MM_FABRIC_A_CLK>;
 				clock-names = "bus";
 				#interconnect-cells = <1>;
 			};
