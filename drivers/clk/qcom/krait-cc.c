@@ -100,7 +100,7 @@ krait_add_div(struct device *dev, int id, const char *s, unsigned int offset)
 	};
 	struct clk_hw *clk;
 	char *parent_name;
-	int cpu, ret;
+	int ret;
 
 	div = devm_kzalloc_obj(dev, *div);
 	if (!div)
@@ -132,14 +132,11 @@ krait_add_div(struct device *dev, int id, const char *s, unsigned int offset)
 		goto err_clk;
 	}
 
+	/*
+	 * Not enabled here: that would keep the HFPLL running at its last rate
+	 * for a core on the aux clock.
+	 */
 	clk = &div->hw;
-
-	/* clk-krait ignore any rate change if mux is not flagged as enabled */
-	if (id < 0)
-		for_each_online_cpu(cpu)
-			clk_prepare_enable(div->hw.clk);
-	else
-		clk_prepare_enable(div->hw.clk);
 
 err_clk:
 	kfree(parent_name);
