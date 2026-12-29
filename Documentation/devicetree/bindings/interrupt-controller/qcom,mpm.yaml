@@ -22,8 +22,9 @@ allOf:
 
 properties:
   compatible:
-    items:
-      - const: qcom,mpm
+    enum:
+      - qcom,apq8064-mpm
+      - qcom,mpm
 
   reg:
     maxItems: 1
@@ -45,6 +46,16 @@ properties:
     maxItems: 1
     description:
       Specify the mailbox used to notify RPM for writing vMPM registers.
+
+  qcom,ipc:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    items:
+      - items:
+          - description: phandle to the syscon with the outgoing interrupts
+          - description: offset of the register
+          - description: bit of the register
+    description:
+      Notifies the RPM where there is no mailbox for it.
 
   interrupt-controller: true
 
@@ -74,12 +85,17 @@ properties:
 required:
   - compatible
   - interrupts
-  - mboxes
   - interrupt-controller
   - '#interrupt-cells'
   - qcom,mpm-pin-count
   - qcom,mpm-pin-map
   - qcom,rpm-msg-ram
+
+oneOf:
+  - required:
+      - mboxes
+  - required:
+      - qcom,ipc
 
 additionalProperties: false
 
