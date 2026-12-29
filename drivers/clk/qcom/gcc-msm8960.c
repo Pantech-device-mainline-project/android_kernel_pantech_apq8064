@@ -97,7 +97,7 @@ static struct hfpll_data hfpll0_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3214,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -125,7 +125,7 @@ static struct hfpll_data hfpll1_8064_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3254,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -139,7 +139,7 @@ static struct hfpll_data hfpll1_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3314,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -167,7 +167,7 @@ static struct hfpll_data hfpll2_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3294,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -195,7 +195,7 @@ static struct hfpll_data hfpll3_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x32d4,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -223,7 +223,7 @@ static struct hfpll_data hfpll_l2_8064_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3314,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
@@ -237,7 +237,7 @@ static struct hfpll_data hfpll_l2_data = {
 	.config_val = 0x7845c665,
 	.droop_reg = 0x3414,
 	.droop_val = 0x0108c000,
-	.min_rate = 600000000UL,
+	.min_rate = 594000000UL,
 	.max_rate = 1800000000UL,
 };
 
