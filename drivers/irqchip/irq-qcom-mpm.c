@@ -10,6 +10,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/io-64-nonatomic-lo-hi.h>
+#include <linux/irq_work.h>
 #include <linux/irqchip.h>
 #include <linux/irqdomain.h>
 #include <linux/mailbox_client.h>
@@ -72,6 +73,19 @@
 #define MPM_REG_POLARITY	3
 #define MPM_REG_STATUS		4
 
+/*
+ * The vMPM of 8960 and 8064 is two groups of registers in the memory the RPM
+ * shares with the processor. The RPM keeps the last request until it is given
+ * another, so the interrupts are only enabled in it while the system sleeps,
+ * and until then their setup is kept in memory.
+ */
+#define MPM_V1_REQUEST		0x9d8
+#define MPM_V1_REQ_ENABLE	0
+#define MPM_V1_REQ_DETECT_CTL	1	/* Set: edge, clear: level */
+#define MPM_V1_REQ_POLARITY	2	/* Set: rising or high */
+#define MPM_V1_REQ_CLEAR	3
+#define MPM_V1_PENDING		0xdf8
+
 /* MPM pin map to GIC hwirq */
 struct mpm_gic_map {
 	int pin;
@@ -90,6 +104,9 @@ struct qcom_mpm_priv {
 	int irq;
 	int rpm_irq;
 	bool rpm_irq_held;
+	/* The registers of vMPM, for 8960 and 8064 only */
+	u32 *shadow;
+	struct irq_work replay;
 	struct mpm_gic_map *maps;
 	unsigned int map_cnt;
 	unsigned int reg_stride;
@@ -102,6 +119,9 @@ static u32 qcom_mpm_read(struct qcom_mpm_priv *priv, unsigned int reg,
 {
 	unsigned int offset = (reg * priv->reg_stride + index + 2) * 4;
 
+	if (priv->shadow)
+		return priv->shadow[reg * priv->reg_stride + index];
+
 	return readl_relaxed(priv->base + offset);
 }
 
@@ -109,6 +129,11 @@ static void qcom_mpm_write(struct qcom_mpm_priv *priv, unsigned int reg,
 			   unsigned int index, u32 val)
 {
 	unsigned int offset = (reg * priv->reg_stride + index + 2) * 4;
+
+	if (priv->shadow) {
+		priv->shadow[reg * priv->reg_stride + index] = val;
+		return;
+	}
 
 	writel_relaxed(val, priv->base + offset);
 
@@ -285,6 +310,8 @@ static irqreturn_t qcom_mpm_handler(int irq, void *dev_id)
 		enable = qcom_mpm_read(priv, MPM_REG_ENABLE, i);
 		pending = qcom_mpm_read(priv, MPM_REG_STATUS, i);
 		pending &= enable;
+		if (priv->shadow)
+			qcom_mpm_write(priv, MPM_REG_STATUS, i, 0);
 		raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 		for_each_set_bit(j, &pending, 32) {
@@ -300,6 +327,59 @@ static irqreturn_t qcom_mpm_handler(int irq, void *dev_id)
 	}
 
 	return ret;
+}
+
+static void qcom_mpm_v1_write(struct qcom_mpm_priv *priv, unsigned int reg,
+			      unsigned int index, u32 val)
+{
+	writel_relaxed(val, priv->base + MPM_V1_REQUEST +
+			    (reg * priv->reg_stride + index) * 4);
+}
+
+static void qcom_mpm_v1_sleep(struct qcom_mpm_priv *priv)
+{
+	u32 falling, rising, high;
+	int i;
+
+	for (i = 0; i < priv->reg_stride; i++) {
+		falling = qcom_mpm_read(priv, MPM_REG_FALLING_EDGE, i);
+		rising = qcom_mpm_read(priv, MPM_REG_RISING_EDGE, i);
+		high = qcom_mpm_read(priv, MPM_REG_POLARITY, i);
+
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_ENABLE, i,
+				  qcom_mpm_read(priv, MPM_REG_ENABLE, i));
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_DETECT_CTL, i,
+				  falling | rising);
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_POLARITY, i, rising | high);
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_CLEAR, i, U32_MAX);
+	}
+	/* The RPM reads them once it is notified */
+	mb();
+}
+
+/* Called by the first CPU that is back, before it may take interrupts */
+static void qcom_mpm_v1_wake(struct qcom_mpm_priv *priv)
+{
+	int i;
+
+	for (i = 0; i < priv->reg_stride; i++) {
+		qcom_mpm_write(priv, MPM_REG_STATUS, i,
+			       readl_relaxed(priv->base + MPM_V1_PENDING + i * 4));
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_ENABLE, i, 0);
+		qcom_mpm_v1_write(priv, MPM_V1_REQ_CLEAR, i, U32_MAX);
+	}
+	mb();
+	regmap_write(priv->ipc_regmap, priv->ipc_offset, BIT(priv->ipc_bit));
+
+	irq_work_queue(&priv->replay);
+}
+
+static void qcom_mpm_v1_replay(struct irq_work *work)
+{
+	struct qcom_mpm_priv *priv = container_of(work, struct qcom_mpm_priv,
+						  replay);
+
+	qcom_mpm_handler(priv->irq, priv);
 }
 
 #define CNTP_CVAL	0x20
@@ -346,6 +426,9 @@ static int mpm_pd_power_off(struct generic_pm_domain *genpd)
 	if (priv->timer_frame)
 		qcom_mpm_write_wakeup(priv);
 
+	if (priv->shadow)
+		qcom_mpm_v1_sleep(priv);
+
 	/*
 	 * As downstream does: the RPM interrupt must not wake the system up
 	 * while it sleeps, and the CPU going down last is the one to take
@@ -387,6 +470,9 @@ static int mpm_pd_power_on(struct generic_pm_domain *genpd)
 {
 	struct qcom_mpm_priv *priv = container_of(genpd, struct qcom_mpm_priv,
 						  genpd);
+
+	if (priv->shadow)
+		qcom_mpm_v1_wake(priv);
 
 	if (priv->rpm_irq_held) {
 		priv->rpm_irq_held = false;
@@ -517,6 +603,17 @@ static int qcom_mpm_probe(struct platform_device *pdev, struct device_node *pare
 			return PTR_ERR(priv->base);
 	}
 
+	if (of_device_is_compatible(np, "qcom,apq8064-mpm")) {
+		if (!of_property_present(np, "qcom,ipc"))
+			return dev_err_probe(dev, -EINVAL, "no qcom,ipc\n");
+
+		priv->shadow = devm_kcalloc(dev, 5 * priv->reg_stride,
+					    sizeof(*priv->shadow), GFP_KERNEL);
+		if (!priv->shadow)
+			return -ENOMEM;
+		init_irq_work(&priv->replay, qcom_mpm_v1_replay);
+	}
+
 	for (i = 0; i < priv->reg_stride; i++) {
 		qcom_mpm_write(priv, MPM_REG_ENABLE, i, 0);
 		qcom_mpm_write(priv, MPM_REG_FALLING_EDGE, i, 0);
@@ -638,6 +735,7 @@ free_mbox:
 
 IRQCHIP_PLATFORM_DRIVER_BEGIN(qcom_mpm)
 IRQCHIP_MATCH("qcom,mpm", qcom_mpm_probe)
+IRQCHIP_MATCH("qcom,apq8064-mpm", qcom_mpm_probe)
 IRQCHIP_PLATFORM_DRIVER_END(qcom_mpm)
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. MSM Power Manager");
 MODULE_LICENSE("GPL v2");
