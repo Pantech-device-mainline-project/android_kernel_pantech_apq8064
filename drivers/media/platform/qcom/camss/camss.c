@@ -138,6 +138,15 @@ static const struct camss_subdev_resources vfe_res_8064[] = {
 	}
 };
 
+/* What the vendor kernel asks for with all but a small preview */
+static const struct resources_icc icc_res_8064[] = {
+	{
+		.name = "vfe0-mem",
+		.icc_bw_tbl.avg = 600000,
+		.icc_bw_tbl.peak = 2656000,
+	},
+};
+
 static const struct camss_subdev_resources csiphy_res_8x16[] = {
 	/* CSIPHY0 */
 	{
@@ -5697,6 +5706,8 @@ static const struct camss_resources apq8064_resources = {
 	.csid_res = csid_res_8064,
 	.ispif_res = &ispif_res_8064,
 	.vfe_res = vfe_res_8064,
+	.icc_res = icc_res_8064,
+	.icc_path_num = ARRAY_SIZE(icc_res_8064),
 	.csiphy_num = ARRAY_SIZE(csiphy_res_8064),
 	.csid_num = ARRAY_SIZE(csid_res_8064),
 	.vfe_num = ARRAY_SIZE(vfe_res_8064),
