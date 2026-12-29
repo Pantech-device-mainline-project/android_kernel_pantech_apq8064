@@ -996,6 +996,15 @@ static struct msm_gpu *a3xx_gpu_init(struct drm_device *dev)
 
 	adreno_gpu->registers = a3xx_registers;
 
+	/* The fastest OPPs need more of the digital supply of the chip */
+	if (of_property_present(pdev->dev.of_node, "vddcx-supply")) {
+		static const char * const supplies[] = { "vddcx", NULL };
+
+		ret = devm_pm_opp_set_regulators(&pdev->dev, supplies);
+		if (ret)
+			goto fail;
+	}
+
 	ret = adreno_gpu_init(dev, pdev, adreno_gpu, config->info->funcs, 1);
 	if (ret)
 		goto fail;
