@@ -170,6 +170,7 @@
 #define QCOM_RPM_PM8018_LVS1			159
 #define QCOM_RPM_PM8018_NCP			160
 #define QCOM_RPM_VOLTAGE_CORNER			161
+#define QCOM_RPM_RPM_CTL			162
 
 /*
  * Constants used to select force mode for regulators.
