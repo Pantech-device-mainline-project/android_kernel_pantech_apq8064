@@ -34,6 +34,11 @@ properties:
       - const: acpu1_aux
       - const: qsb
 
+  vddcx-supply:
+    description:
+      Supply of the digital core. The clocks of the SoC ask it for the voltage
+      that they need at their rate.
+
 required:
   - compatible
   - '#clock-cells'
