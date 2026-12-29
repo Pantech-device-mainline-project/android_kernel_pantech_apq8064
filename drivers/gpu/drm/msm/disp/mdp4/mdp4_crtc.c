@@ -5,9 +5,12 @@
  */
 
 #include <linux/interconnect.h>
+#include <linux/math64.h>
+#include <linux/sizes.h>
 
 #include <drm/drm_crtc.h>
 #include <drm/drm_flip_work.h>
+#include <drm/drm_framebuffer.h>
 #include <drm/drm_managed.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_probe_helper.h>
@@ -21,6 +24,9 @@
  * DMA underflows when the memory is too slow.
  */
 #define MDP4_PEAK_BW	MBps_to_icc(2000)
+
+/* It keeps this apart from the others, plus 15 %, in steps of this size */
+#define MDP4_AVG_BW_STEP	SZ_64M
 
 struct mdp4_crtc {
 	struct drm_crtc base;
@@ -67,6 +73,8 @@ struct mdp4_crtc {
 
 	/* The way to the memory, optional */
 	struct icc_path *icc_path;
+	u32 avg_bw;
+	unsigned long avg_bw_used;
 
 	/*
 	 * Command mode: each frame is started by software, and is complete
@@ -345,6 +353,7 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 	mdp_irq_unregister(&mdp4_kms->base, &mdp4_crtc->err);
 	mdp4_disable(mdp4_kms);
 	icc_set_bw(mdp4_crtc->icc_path, 0, 0);
+	mdp4_crtc->avg_bw = 0;
 
 	if (crtc->state->event && !crtc->state->active) {
 		WARN_ON(mdp4_crtc->event);
@@ -368,7 +377,7 @@ static void mdp4_crtc_atomic_enable(struct drm_crtc *crtc,
 	if (WARN_ON(mdp4_crtc->enabled))
 		return;
 
-	icc_set_bw(mdp4_crtc->icc_path, 0, MDP4_PEAK_BW);
+	icc_set_bw(mdp4_crtc->icc_path, mdp4_crtc->avg_bw, MDP4_PEAK_BW);
 	mdp4_enable(mdp4_kms);
 
 	/* Restore vblank irq handling after power is enabled */
@@ -397,6 +406,49 @@ static void mdp4_crtc_atomic_begin(struct drm_crtc *crtc,
 	DBG("%s: begin", mdp4_crtc->name);
 }
 
+/* What the planes read, the arbiter of the memory puts that first */
+static void mdp4_crtc_set_bw(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	unsigned int fps = drm_mode_vrefresh(&crtc->state->adjusted_mode);
+	struct drm_plane *plane;
+	u64 bw = 0;
+	u32 avg_bw;
+
+	if (!mdp4_crtc->icc_path || !crtc->state->active)
+		return;
+
+	drm_atomic_crtc_for_each_plane(plane, crtc) {
+		const struct drm_plane_state *state = plane->state;
+		unsigned int src_h = drm_rect_height(&state->src) >> 16;
+		unsigned int dst_h = drm_rect_height(&state->dst);
+		u64 plane_bw;
+
+		if (!state->visible)
+			continue;
+
+		plane_bw = (u64)(drm_rect_width(&state->src) >> 16) * src_h * fps;
+		plane_bw *= state->fb->format->is_yuv ? 2 : state->fb->format->cpp[0];
+		if (src_h > dst_h)
+			plane_bw = div_u64(plane_bw * src_h, dst_h);
+		bw += plane_bw;
+	}
+
+	bw = DIV_ROUND_UP_ULL(div_u64(bw * 115, 100), MDP4_AVG_BW_STEP);
+	avg_bw = min_t(u64, div_u64(bw * MDP4_AVG_BW_STEP, 1000), MDP4_PEAK_BW);
+	if (avg_bw >= mdp4_crtc->avg_bw)
+		mdp4_crtc->avg_bw_used = jiffies;
+
+	/* A change takes some ms, do not follow layers that come and go */
+	if (avg_bw == mdp4_crtc->avg_bw ||
+	    (avg_bw < mdp4_crtc->avg_bw &&
+	     time_before(jiffies, mdp4_crtc->avg_bw_used + HZ)))
+		return;
+
+	mdp4_crtc->avg_bw = avg_bw;
+	icc_set_bw(mdp4_crtc->icc_path, avg_bw, MDP4_PEAK_BW);
+}
+
 static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 				   struct drm_atomic_commit *state)
 {
@@ -413,6 +465,7 @@ static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 	crtc->state->event = NULL;
 	spin_unlock_irqrestore(&dev->event_lock, flags);
 
+	mdp4_crtc_set_bw(crtc);
 	blend_setup(crtc);
 	crtc_flush(crtc);
 
