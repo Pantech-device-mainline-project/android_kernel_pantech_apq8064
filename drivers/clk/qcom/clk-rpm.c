@@ -552,6 +552,9 @@ static struct clk_hw *qcom_rpm_clk_hw_get(struct of_phandle_args *clkspec,
 	return rcc->clks[idx] ? &rcc->clks[idx]->hw : ERR_PTR(-ENOENT);
 }
 
+/* The clocks of this RPM, for dropping the votes nobody took over */
+static struct rpm_cc *rpm_cc;
+
 static int rpm_clk_probe(struct platform_device *pdev)
 {
 	struct rpm_cc *rcc;
@@ -608,6 +611,8 @@ static int rpm_clk_probe(struct platform_device *pdev)
 	if (ret)
 		goto err;
 
+	rpm_cc = rcc;
+
 	return 0;
 err:
 	dev_err(&pdev->dev, "Error registering RPM Clock driver (%d)\n", ret);
@@ -628,6 +633,43 @@ static int __init rpm_clk_init(void)
 }
 core_initcall(rpm_clk_init);
 
+#ifndef MODULE
+/*
+ * The handoff votes for every clock in the sleep set too. A clock without a
+ * consumer would keep that vote for good and hold the crystals and the buses
+ * while the whole system sleeps, so drop it once the system is up. The active
+ * set stays as handed off.
+ *
+ * CXO is the exception: the processor does not need it, and the RPM firmware
+ * has to see it go off once. It takes CXO as in use until the state of the
+ * clock changes for the first time, and never shuts the crystals down before.
+ */
+static int __init rpm_clk_drop_unused_votes(void)
+{
+	size_t i;
+
+	if (!rpm_cc)
+		return 0;
+
+	guard(mutex)(&rpm_clk_lock);
+
+	for (i = 0; i < rpm_cc->num_clks; i++) {
+		struct clk_rpm *r = rpm_cc->clks[i];
+
+		/* Each resource once, at the clock that votes in both sets */
+		if (!r || !r->peer || r->active_only || r->enabled)
+			continue;
+
+		clk_rpm_set_rate_sleep(r, 0);
+
+		if (r->rpm_clk_id == QCOM_RPM_CXO_CLK && !r->peer->enabled)
+			clk_rpm_set_rate_active(r, 0);
+	}
+
+	return 0;
+}
+late_initcall_sync(rpm_clk_drop_unused_votes);
+#endif
 
 static void __exit rpm_clk_exit(void)
 {
