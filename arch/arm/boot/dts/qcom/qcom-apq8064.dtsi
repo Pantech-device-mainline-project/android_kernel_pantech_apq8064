@@ -1267,7 +1267,7 @@
 			clock-names = "cxo", "pxo", "pll4";
 
 			tsens: thermal-sensor {
-				compatible = "qcom,msm8960-tsens";
+				compatible = "qcom,apq8064-tsens", "qcom,msm8960-tsens";
 
 				nvmem-cells = <&tsens_calib>, <&tsens_backup>;
 				nvmem-cell-names = "calib", "calib_backup";
