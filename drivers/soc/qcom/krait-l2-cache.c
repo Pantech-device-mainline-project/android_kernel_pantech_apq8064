@@ -19,6 +19,14 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
+#include <linux/regulator/consumer.h>
+
+/* In the order of the voltages of an OPP */
+enum {
+	KRAIT_L2_VDDCX,
+	KRAIT_L2_VDDMX,
+	KRAIT_L2_NUM_SUPPLIES,
+};
 
 struct krait_l2 {
 	struct device *dev;
@@ -131,6 +139,44 @@ static int krait_l2_policy(struct notifier_block *nb, unsigned long event,
 	return NOTIFY_OK;
 }
 
+/*
+ * VDDMX must not be lower than VDDCX: raise it first and lower it last. The OPP
+ * core calls this before it raises the clock and after it lowered it.
+ */
+static int krait_l2_set_supplies(struct device *dev, struct dev_pm_opp *old_opp,
+				 struct dev_pm_opp *new_opp,
+				 struct regulator **regulators,
+				 unsigned int count)
+{
+	struct dev_pm_opp_supply supplies[KRAIT_L2_NUM_SUPPLIES];
+	bool down = dev_pm_opp_get_freq(new_opp) < dev_pm_opp_get_freq(old_opp);
+	unsigned int i;
+	int ret;
+
+	if (WARN_ON(count != KRAIT_L2_NUM_SUPPLIES))
+		return -EINVAL;
+
+	ret = dev_pm_opp_get_supplies(new_opp, supplies);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < count; i++) {
+		unsigned int id = down ? i : count - 1 - i;
+
+		ret = regulator_set_voltage_triplet(regulators[id],
+						    supplies[id].u_volt_min,
+						    supplies[id].u_volt,
+						    supplies[id].u_volt_max);
+		if (ret) {
+			dev_err(dev, "failed to set supply %u to %lu uV: %d\n",
+				id, supplies[id].u_volt, ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 static int krait_l2_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -154,11 +200,18 @@ static int krait_l2_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	/* The digital supply of the chip, where the OPPs have a voltage for it */
+	/*
+	 * The digital supply of the chip and the one of its memories, where the
+	 * OPPs have a voltage for them, in this order.
+	 */
 	if (of_property_present(dev->of_node, "vddcx-supply")) {
-		static const char * const supplies[] = { "vddcx", NULL };
+		static const char * const supplies[] = { "vddcx", "vddmx", NULL };
+		struct dev_pm_opp_config config = {
+			.regulator_names = supplies,
+			.config_regulators = krait_l2_set_supplies,
+		};
 
-		ret = devm_pm_opp_set_regulators(dev, supplies);
+		ret = devm_pm_opp_set_config(dev, &config);
 		if (ret)
 			return dev_err_probe(dev, ret, "no supply\n");
 	}
