@@ -80,26 +80,75 @@ void s5p_mfc_clock_off(struct s5p_mfc_dev *dev)
 	clk_disable(dev->pm.clock_gate);
 }
 
-static int s5p_mfc_set_bw(struct s5p_mfc_dev *dev, u32 peak_bw)
+/*
+ * What the two ports need, in kB/s, for so many macroblocks in each frame. This
+ * is from the vendor kernel, which has the ports of the APQ8064 for it.
+ */
+struct s5p_mfc_avg_bw {
+	unsigned int mbs;
+	u32 enc[2];
+	u32 dec[2];
+};
+
+static const struct s5p_mfc_avg_bw s5p_mfc_avg_bw[] = {
+	{ 1263, { 54526, 72352 }, { 40894, 48234 } },
+	{ 3600, { 163578, 219152 }, { 121635, 155189 } },
+	{ UINT_MAX, { 372244, 501219 }, { 222298, 330301 } },
+};
+
+static int s5p_mfc_set_bw(struct s5p_mfc_dev *dev, const u32 *avg_bw,
+			  u32 peak_bw)
 {
 	int ret;
 
-	ret = icc_set_bw(dev->pm.icc_enc, 0, peak_bw);
+	ret = icc_set_bw(dev->pm.icc_enc, avg_bw[0], peak_bw);
 	if (ret)
 		return ret;
 
-	return icc_set_bw(dev->pm.icc_dec, 0, peak_bw);
+	return icc_set_bw(dev->pm.icc_dec, avg_bw[1], peak_bw);
+}
+
+/* For all of the instances, the one that is not known yet counts as large */
+int s5p_mfc_update_bw(struct s5p_mfc_dev *dev)
+{
+	const struct s5p_mfc_avg_bw *bw = s5p_mfc_avg_bw;
+	unsigned int i, mbs = 0;
+	bool enc = false;
+
+	if (!dev->variant->peak_bw)
+		return 0;
+
+	for (i = 0; i < MFC_NUM_CONTEXTS; i++) {
+		const struct s5p_mfc_ctx *ctx = dev->ctx[i];
+
+		if (!ctx)
+			continue;
+
+		if (ctx->type == MFCINST_ENCODER)
+			enc = true;
+		if (ctx->img_width && ctx->img_height)
+			mbs += DIV_ROUND_UP(ctx->img_width, 16) *
+			       DIV_ROUND_UP(ctx->img_height, 16);
+		else
+			mbs += 1920 / 16 * 1088 / 16;
+	}
+
+	while (mbs > bw->mbs)
+		bw++;
+
+	return s5p_mfc_set_bw(dev, enc ? bw->enc : bw->dec, dev->variant->peak_bw);
 }
 
 int s5p_mfc_power_on(struct s5p_mfc_dev *dev)
 {
+	static const u32 none[2] = { };
 	int i, ret = 0;
 
 	ret = pm_runtime_resume_and_get(dev->pm.device);
 	if (ret < 0)
 		return ret;
 
-	ret = s5p_mfc_set_bw(dev, dev->variant->peak_bw);
+	ret = s5p_mfc_update_bw(dev);
 	if (ret < 0) {
 		pm_runtime_put(dev->pm.device);
 		return ret;
@@ -124,13 +173,14 @@ int s5p_mfc_power_on(struct s5p_mfc_dev *dev)
 err:
 	while (--i >= 0)
 		clk_disable_unprepare(dev->pm.clocks[i]);
-	s5p_mfc_set_bw(dev, 0);
+	s5p_mfc_set_bw(dev, none, 0);
 	pm_runtime_put(dev->pm.device);
 	return ret;
 }
 
 int s5p_mfc_power_off(struct s5p_mfc_dev *dev)
 {
+	static const u32 none[2] = { };
 	int i;
 
 	disable_irq(dev->irq);
@@ -141,7 +191,7 @@ int s5p_mfc_power_off(struct s5p_mfc_dev *dev)
 	for (i = 0; i < dev->pm.num_clocks; i++)
 		clk_disable_unprepare(dev->pm.clocks[i]);
 
-	s5p_mfc_set_bw(dev, 0);
+	s5p_mfc_set_bw(dev, none, 0);
 
 	return pm_runtime_put_sync(dev->pm.device);
 }

@@ -26,6 +26,7 @@
 #include "s5p_mfc_enc.h"
 #include "s5p_mfc_intr.h"
 #include "s5p_mfc_opr.h"
+#include "s5p_mfc_pm.h"
 
 #define DEF_SRC_FMT_ENC	V4L2_PIX_FMT_NV12M
 #define DEF_DST_FMT_ENC	V4L2_PIX_FMT_H264
@@ -2711,6 +2712,8 @@ static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 			}
 		}
 	}
+
+	s5p_mfc_update_bw(dev);
 
 	/* The queues were stopped, go on with the same instance */
 	if (!IS_MFCV6_PLUS(dev) && ctx->state == MFCINST_FINISHED)

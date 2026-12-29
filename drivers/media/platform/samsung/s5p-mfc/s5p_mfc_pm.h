@@ -16,5 +16,6 @@ int s5p_mfc_clock_on(struct s5p_mfc_dev *dev);
 void s5p_mfc_clock_off(struct s5p_mfc_dev *dev);
 int s5p_mfc_power_on(struct s5p_mfc_dev *dev);
 int s5p_mfc_power_off(struct s5p_mfc_dev *dev);
+int s5p_mfc_update_bw(struct s5p_mfc_dev *dev);
 
 #endif /* S5P_MFC_PM_H_ */

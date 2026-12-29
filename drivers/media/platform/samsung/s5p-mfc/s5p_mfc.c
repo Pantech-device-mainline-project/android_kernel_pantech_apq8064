@@ -1069,8 +1069,11 @@ static int s5p_mfc_release(struct file *file)
 			s5p_mfc_clock_off(dev);
 		}
 	}
-	if (dev)
+	if (dev) {
 		dev->ctx[ctx->num] = NULL;
+		if (dev->num_inst)
+			s5p_mfc_update_bw(dev);
+	}
 	s5p_mfc_dec_ctrls_delete(ctx);
 	v4l2_fh_del(&ctx->fh, file);
 	/* vdev is gone if dev is null */
