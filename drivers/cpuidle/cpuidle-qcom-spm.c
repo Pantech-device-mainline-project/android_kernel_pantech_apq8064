@@ -47,6 +47,8 @@ struct cpuidle_qcom_spm_data {
  */
 struct qcom_system_sleep {
 	struct spm_driver_data *l2_spm;
+	/* How the L2 cache goes down: with GDHS it keeps what is in it */
+	enum pm_sleep_mode l2_mode;
 	/* In the power domain of the MPM */
 	struct device *dev;
 	/* The lock the secure world lets go of once it has decided */
@@ -80,11 +82,12 @@ static int qcom_pm_collapse_system(unsigned long cpu)
 	raw_spin_lock(&sys->lock);
 	cpumask_set_cpu(cpu, &sys->cpus_down);
 	if (cpumask_equal(&sys->cpus_down, cpu_online_mask)) {
-		spm_set_low_power_mode(sys->l2_spm, PM_SLEEP_MODE_PC);
+		spm_set_low_power_mode(sys->l2_spm, sys->l2_mode);
 		dev_pm_genpd_suspend(sys->dev);
 		sys->down = true;
 		sys->count++;
-		flags = QCOM_SCM_CPU_PWR_DOWN_L2_OFF;
+		if (sys->l2_mode == PM_SLEEP_MODE_PC)
+			flags = QCOM_SCM_CPU_PWR_DOWN_L2_OFF;
 	}
 
 	/*
@@ -281,6 +284,7 @@ static int qcom_system_sleep_init(struct device *dev)
 	struct platform_device *saw_pdev;
 	struct spm_driver_data *l2_spm;
 	void __iomem *locks = NULL;
+	bool is_8064;
 	int ret;
 
 	cpu_node = of_cpu_device_node_get(cpumask_first(cpu_possible_mask));
@@ -291,7 +295,9 @@ static int qcom_system_sleep_init(struct device *dev)
 	if (!saw_node)
 		return 0;
 
-	if (!of_device_is_compatible(saw_node, "qcom,msm8974-saw2-v2.1-l2") ||
+	is_8064 = of_device_is_compatible(saw_node, "qcom,apq8064-saw2-v1.1-l2");
+	if ((!is_8064 &&
+	     !of_device_is_compatible(saw_node, "qcom,msm8974-saw2-v2.1-l2")) ||
 	    !of_property_present(saw_node, "power-domains")) {
 		of_node_put(saw_node);
 		return 0;
@@ -309,7 +315,7 @@ static int qcom_system_sleep_init(struct device *dev)
 	/* The secure world before the Pro knows of no handoff lock */
 	lock_node = of_find_compatible_node(NULL, NULL,
 					    "qcom,msm8974-v2-saw2-v2.1-cpu");
-	if (!lock_node) {
+	if (!lock_node && !is_8064) {
 		lock_node = of_find_compatible_node(NULL, NULL, "qcom,tcsr-mutex");
 		locks = lock_node ? of_iomap(lock_node, 0) : NULL;
 		if (!locks) {
@@ -337,6 +343,7 @@ static int qcom_system_sleep_init(struct device *dev)
 	dev_pm_syscore_device(dev, true);
 
 	sys->l2_spm = l2_spm;
+	sys->l2_mode = is_8064 ? PM_SLEEP_MODE_GDHS : PM_SLEEP_MODE_PC;
 	sys->handoff_lock = locks ? locks + QCOM_PC_HANDOFF_LOCK : NULL;
 	sys->dev = dev;
 
