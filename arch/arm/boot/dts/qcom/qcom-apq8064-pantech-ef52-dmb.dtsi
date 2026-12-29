@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pantech VEGA Iron (EF52): the T-DMB receiver, an INC T3900.
+ *
+ * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
+ */
+
+#include <dt-bindings/clock/qcom,rpmcc.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/soc/qcom,gsbi.h>
+
+&gsbi7 {
+	qcom,mode = <GSBI_PROT_SPI>;
+
+	status = "okay";
+};
+
+&gsbi7_spi {
+	status = "okay";
+
+	tdmb@0 {
+		compatible = "inc,t3900";
+		reg = <0>;
+		spi-max-frequency = <5400000>;
+		interrupts-extended = <&tlmm_pinmux 36 IRQ_TYPE_EDGE_FALLING>;
+		clocks = <&rpmcc RPM_XO_A1>;
+		clock-names = "xo";
+		power-gpios = <&tlmm_pinmux 31 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm_pinmux 72 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&t3900_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&tlmm_pinmux {
+	t3900_default: t3900-default-state {
+		power-pins {
+			pins = "gpio31";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		irq-reset-pins {
+			pins = "gpio36", "gpio72";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+};
