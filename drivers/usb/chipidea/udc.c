@@ -16,6 +16,7 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
@@ -1881,6 +1882,7 @@ static void ci_hdrc_gadget_connect(struct usb_gadget *_gadget, int is_active)
 			spin_unlock_irq(&ci->lock);
 		}
 	} else {
+		__pm_relax(ci->gadget_ws);
 		usb_udc_vbus_handler(_gadget, false);
 		if (ci->driver)
 			ci->driver->disconnect(&ci->gadget);
@@ -1987,10 +1989,12 @@ static int ci_udc_pullup(struct usb_gadget *_gadget, int is_on)
 		return 0;
 
 	pm_runtime_get_sync(ci->dev);
-	if (is_on)
+	if (is_on) {
 		hw_write(ci, OP_USBCMD, USBCMD_RS, USBCMD_RS);
-	else
+	} else {
 		hw_write(ci, OP_USBCMD, USBCMD_RS, 0);
+		__pm_relax(ci->gadget_ws);
+	}
 
 	if (ci->platdata->notify_event) {
 		_gadget->connected = is_on;
@@ -2188,6 +2192,7 @@ static int ci_udc_stop(struct usb_gadget *gadget)
 
 	spin_lock_irqsave(&ci->lock, flags);
 	ci->driver = NULL;
+	__pm_relax(ci->gadget_ws);
 
 	if (ci->vbus_active) {
 		hw_device_state(ci, 0);
@@ -2240,6 +2245,9 @@ static irqreturn_t udc_irq(struct ci_hdrc *ci)
 			isr_reset_handler(ci);
 
 		if (USBi_PCI & intr) {
+			/* After a reset or a resume by the host */
+			if (hw_read(ci, OP_USBCMD, USBCMD_RS))
+				__pm_stay_awake(ci->gadget_ws);
 			ci->gadget.speed = hw_port_is_high_speed(ci) ?
 				USB_SPEED_HIGH : USB_SPEED_FULL;
 			if (ci->usb_phy)
@@ -2261,6 +2269,7 @@ static irqreturn_t udc_irq(struct ci_hdrc *ci)
 			isr_tr_complete_handler(ci);
 
 		if ((USBi_SLI & intr) && !(ci->suspended)) {
+			__pm_relax(ci->gadget_ws);
 			ci->suspended = 1;
 			ci->resume_state = ci->gadget.state;
 			if (ci->gadget.speed != USB_SPEED_UNKNOWN &&
@@ -2421,6 +2430,13 @@ int ci_hdrc_gadget_init(struct ci_hdrc *ci)
 	if (!rdrv)
 		return -ENOMEM;
 
+	/* The connection is lost when the controller suspends */
+	if (ci->platdata->flags & CI_HDRC_GADGET_STAY_AWAKE) {
+		ci->gadget_ws = wakeup_source_register(ci->dev, "usb-gadget");
+		if (!ci->gadget_ws)
+			return -ENOMEM;
+	}
+
 	rdrv->start	= udc_start;
 	rdrv->stop	= udc_stop;
 #ifdef CONFIG_PM_SLEEP
@@ -2448,4 +2464,5 @@ void ci_hdrc_gadget_destroy(struct ci_hdrc *ci)
 
 	if (ci->roles[CI_ROLE_GADGET] && device_is_registered(dev))
 		udc_stop(ci);
+	wakeup_source_unregister(ci->gadget_ws);
 }
