@@ -24,6 +24,10 @@ properties:
           - enum:
               - qcom,ipq8064-tsens
               - qcom,msm8960-tsens
+      - description: msm8960 TSENS based, with more sensors
+        items:
+          - const: qcom,apq8064-tsens
+          - const: qcom,msm8960-tsens
 
       - description: v0.1 of TSENS
         items:
