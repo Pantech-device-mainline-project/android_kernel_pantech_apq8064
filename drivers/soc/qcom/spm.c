@@ -384,6 +384,35 @@ void spm_disable_low_power_mode(struct spm_driver_data *drv)
 }
 EXPORT_SYMBOL_GPL(spm_disable_low_power_mode);
 
+/*
+ * Have the CPU at the given voltage at least, whatever the regulator asks for,
+ * until it is released. Both only on the CPU of the SAW, with interrupts off.
+ */
+void spm_hold_voltage(struct spm_driver_data *drv, unsigned int min_uV)
+{
+	const struct linear_range *range = drv->reg_data->range;
+	unsigned int volt_sel = drv->volt_sel;
+	unsigned int min_sel;
+	bool found;
+
+	if (!drv->reg_data->set_vdd ||
+	    linear_range_get_selector_high(range, min_uV, &min_sel, &found) ||
+	    min_sel <= volt_sel)
+		return;
+
+	drv->volt_sel = min_sel;
+	drv->reg_data->set_vdd(drv);
+	drv->volt_sel = volt_sel;
+}
+EXPORT_SYMBOL_GPL(spm_hold_voltage);
+
+void spm_release_voltage(struct spm_driver_data *drv)
+{
+	if (drv->reg_data->set_vdd)
+		drv->reg_data->set_vdd(drv);
+}
+EXPORT_SYMBOL_GPL(spm_release_voltage);
+
 static int spm_set_voltage_sel(struct regulator_dev *rdev, unsigned int selector)
 {
 	struct spm_driver_data *drv = rdev_get_drvdata(rdev);
