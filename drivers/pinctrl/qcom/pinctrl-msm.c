@@ -1326,6 +1326,14 @@ static int msm_gpio_irq_set_irqchip_state(struct irq_data *d,
 	if (test_bit(d->hwirq, pctrl->skip_wake_irqs))
 		return -EINVAL;
 
+	/* The older ones clear the status with a one, and cannot set it */
+	if (g->intr_ack_high) {
+		if (val)
+			return -EOPNOTSUPP;
+		msm_ack_intr_status(pctrl, g);
+		return 0;
+	}
+
 	msm_writel_intr_status(val, pctrl, g);
 
 	return 0;
