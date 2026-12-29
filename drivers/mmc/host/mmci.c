@@ -12,6 +12,7 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
+#include <linux/interconnect.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
@@ -1986,6 +1987,41 @@ static void mmci_set_max_busy_timeout(struct mmc_host *mmc)
 	mmc->max_busy_timeout = max_busy_timeout;
 }
 
+/*
+ * Ask for the rate of the card, in the steps of the vendor kernel of the
+ * Qualcomm variants, the only ones with a path: half of it on average.
+ */
+static void mmci_set_bw(struct mmci_host *host, struct mmc_ios *ios)
+{
+	static const u32 steps[] = { 0, 13, 26, 52, 104, 200 };
+	u32 peak_bw;
+	u64 bw;
+	int i, ret;
+
+	if (!host->icc_path)
+		return;
+
+	bw = (u64)ios->clock << ios->bus_width;
+	if (ios->timing == MMC_TIMING_UHS_DDR50 ||
+	    ios->timing == MMC_TIMING_MMC_DDR52)
+		bw *= 2;
+	bw /= BITS_PER_BYTE;
+
+	for (i = 0; i < ARRAY_SIZE(steps) - 1; i++)
+		if (bw <= steps[i] * SZ_1M)
+			break;
+
+	/*
+	 * This takes some ms, too long for each time that the host wakes up:
+	 * keep it for as long as the card has a clock.
+	 */
+	peak_bw = Bps_to_icc(steps[i] * SZ_1M);
+	ret = icc_set_bw(host->icc_path, peak_bw / 2, peak_bw);
+	if (ret)
+		dev_warn(mmc_dev(host->mmc), "failed to set the bandwidth: %d\n",
+			 ret);
+}
+
 static void mmci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 {
 	struct mmci_host *host = mmc_priv(mmc);
@@ -2096,6 +2132,8 @@ static void mmci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	mmci_reg_delay(host);
 
 	spin_unlock_irqrestore(&host->lock, flags);
+
+	mmci_set_bw(host, ios);
 }
 
 static int mmci_get_cd(struct mmc_host *mmc)
@@ -2390,6 +2428,12 @@ static int mmci_probe(struct amba_device *dev,
 
 
 	dev_dbg(mmc_dev(mmc), "clocking block at %u Hz\n", mmc->f_max);
+
+	host->icc_path = devm_of_icc_get(&dev->dev, NULL);
+	if (IS_ERR(host->icc_path)) {
+		ret = PTR_ERR(host->icc_path);
+		goto clk_disable;
+	}
 
 	host->rst = devm_reset_control_get_optional_exclusive(&dev->dev, NULL);
 	if (IS_ERR(host->rst)) {

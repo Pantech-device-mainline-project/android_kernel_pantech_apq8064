@@ -423,6 +423,9 @@ struct mmci_host {
 
 	struct reset_control	*rst;
 
+	/* The way to the memory, optional */
+	struct icc_path		*icc_path;
+
 	spinlock_t		lock;
 
 	unsigned int		mclk;
