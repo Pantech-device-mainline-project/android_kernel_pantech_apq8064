@@ -685,6 +685,15 @@ static int rpm_reg_of_parse(struct device_node *node,
 	u32 val;
 	int ret;
 
+	/*
+	 * The voltage that the bootloader left cannot be read. One that is
+	 * always on is in use already: start at the maximum until all of the
+	 * consumers have asked for theirs.
+	 */
+	if (of_property_read_bool(node, "regulator-always-on") &&
+	    !of_property_read_u32(node, "regulator-max-microvolt", &val))
+		vreg->uV = val;
+
 	key = "bias-pull-down";
 	if (of_property_read_bool(node, key)) {
 		ret = rpm_reg_set(vreg, &vreg->parts->pd, 1);
