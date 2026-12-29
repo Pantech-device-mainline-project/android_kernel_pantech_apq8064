@@ -1173,6 +1173,20 @@
 				clock-names = "core", "iface";
 				status = "disabled";
 			};
+
+			gsbi7_spi: spi@16680000 {
+				compatible = "qcom,spi-qup-v1.1.1";
+				reg = <0x16680000 0x1000>;
+				interrupts = <GIC_SPI 159 IRQ_TYPE_LEVEL_HIGH>;
+				pinctrl-0 = <&spi7_default_state>;
+				pinctrl-1 = <&spi7_sleep_state>;
+				pinctrl-names = "default", "sleep";
+				clocks = <&gcc GSBI7_QUP_CLK>, <&gcc GSBI7_H_CLK>;
+				clock-names = "core", "iface";
+				status = "disabled";
+				#address-cells = <1>;
+				#size-cells = <0>;
+			};
 		};
 
 		rng@1a500000 {
