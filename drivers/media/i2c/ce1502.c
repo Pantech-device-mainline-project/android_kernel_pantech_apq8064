@@ -81,7 +81,41 @@
 #define CE1502_CMD_EVENTS		0xd0
 #define CE1502_EVENTS_SENT			BIT(2)
 #define CE1502_EVENTS_SEND_ERROR		BIT(7)
+#define CE1502_CMD_SERIES		0x7d
+#define CE1502_SERIES_START			0x03
+#define CE1502_STATUS_SERIES			0x19
+#define CE1502_CMD_SERIES_SETUP		0xb9
+#define CE1502_CMD_SERIES_BUSY		0xba
+#define CE1502_CMD_REG_READ		0xee
+#define CE1502_CMD_REG_WRITE		0xef
 #define CE1502_CMD_BOOT			0xf0
+
+/*
+ * Registers of the chip itself. What they do was found by looking at what the
+ * firmware writes to them.
+ */
+#define CE1502_REG_SENSOR_EVENTS	0x40090004
+#define CE1502_REG_SENSOR_RUN		0x4009000c
+#define CE1502_SENSOR_STOP			1	/* after the picture */
+#define CE1502_SENSOR_START			2
+#define CE1502_REG_SENSOR_LINE		0x4009002c
+#define CE1502_REG_SENSOR_PATH		0x40090034
+#define CE1502_SENSOR_TO_MEMORY			1
+#define CE1502_REG_SEND			0x401500a0
+#define CE1502_SEND_BUSY			BIT(0)
+
+#define CE1502_RAW_STRIDE		5264
+#define CE1502_RAW_LINES		3124
+/* In the memory of the chip, where the firmware has its own pictures */
+#define CE1502_RAW_ADDR			0x30800000
+
+/*
+ * The chip sends a picture while the sensor still writes it, and is a bit faster
+ * at that. From line 700 it comes too close to the sensor and sends some lines of
+ * the picture before, from line 1000 it does not.
+ */
+#define CE1502_SEND_FIRST_LINE		1300
+#define CE1502_SEND_LAST_LINE		2200
 
 /*
  * What the chip really sends at is not known. This is the one that gives the
@@ -132,6 +166,47 @@ static const s64 ce1502_isos[] = {
 };
 
 static const s64 ce1502_link_freqs[] = { CE1502_LINK_FREQ };
+
+struct ce1502_reg {
+	u32 addr;
+	u32 val;
+};
+
+/* The pictures of the sensor go to the memory and not to the processor */
+static const struct ce1502_reg ce1502_burst_store[] = {
+	{ 0x40090048, CE1502_RAW_ADDR },
+	{ 0x40090050, CE1502_RAW_STRIDE },
+	{ 0x40090054, CE1502_RAW_STRIDE * CE1502_RAW_LINES },
+	{ 0x40090018, 0x0d },
+	{ 0x40090040, 1 },
+	{ CE1502_REG_SENSOR_PATH, CE1502_SENSOR_TO_MEMORY },
+	{ CE1502_REG_SENSOR_EVENTS, 0x17 },
+};
+
+/* What the firmware has for a raw picture. The chip hangs if it still sends. */
+static const struct ce1502_reg ce1502_burst_send[] = {
+	{ 0x40150020, CE1502_RAW_ADDR },
+	{ 0x4015001c, CE1502_RAW_ADDR },
+	{ 0x40150030, CE1502_RAW_STRIDE },
+	{ 0x4015002c, CE1502_RAW_STRIDE },
+	{ 0x40150038, CE1502_RAW_STRIDE * CE1502_RAW_LINES },
+	{ 0x40150034, CE1502_RAW_STRIDE * CE1502_RAW_LINES },
+	{ 0x40150068, 0x0c360b60 },
+	{ 0x40150064, 0x0c360b60 },
+	{ 0x40150070, 0x0c340a48 },
+	{ 0x4015006c, 0x0c340a48 },
+	{ 0x40150040, 0x40 },
+	{ 0x40150044, 0x65 },
+	{ 0x401e0058, 0x0c36 },
+	{ 0x401e005c, 0x0c34 },
+	{ 0x401e0060, CE1502_RAW_STRIDE << 16 | CE1502_RAW_STRIDE },
+	{ 0x401e0068, 0x2b },		/* MIPI_CSI2_DT_RAW10 */
+	{ 0x401e0040, 0x0c36 },
+	{ 0x401e0044, 0x0c34 },
+	{ 0x401e0048, CE1502_RAW_STRIDE << 16 | CE1502_RAW_STRIDE },
+	{ 0x401e0050, 0x2b },
+	{ 0x40150004, 1 },
+};
 
 struct ce1502_supply {
 	const char *name;
@@ -206,6 +281,9 @@ struct ce1502 {
 	struct ce1502_state still_state;	/* Of the last picture */
 	const struct ce1502_mode *still;
 	bool still_stop;
+	/* The next raw pictures are a burst, and they are one already */
+	bool burst;
+	bool bursting;
 };
 
 #define to_ce1502(_sd) container_of(_sd, struct ce1502, sd)
@@ -259,6 +337,42 @@ static int ce1502_wait(struct ce1502 *ce, u8 cmd, u8 mask, u8 want, unsigned int
 		return val;
 	if (ret)
 		dev_err(&ce->client->dev, "status 0x%02x stays 0x%02x\n", cmd, val);
+
+	return ret;
+}
+
+static int ce1502_read_reg(struct ce1502 *ce, u32 addr, u32 *val)
+{
+	u8 cmd[5] = { CE1502_CMD_REG_READ };
+	u8 buf[4];
+	int ret;
+
+	put_unaligned_le32(addr, &cmd[1]);
+	ret = ce1502_read_buf(ce, cmd, sizeof(cmd), buf, sizeof(buf));
+	if (!ret)
+		*val = get_unaligned_le32(buf);
+
+	return ret;
+}
+
+static int ce1502_write_reg(struct ce1502 *ce, u32 addr, u32 val)
+{
+	u8 cmd[9] = { CE1502_CMD_REG_WRITE };
+
+	put_unaligned_le32(addr, &cmd[1]);
+	put_unaligned_le32(val, &cmd[5]);
+
+	return ce1502_write(ce, cmd, sizeof(cmd));
+}
+
+static int ce1502_write_regs(struct ce1502 *ce, const struct ce1502_reg *regs, size_t num)
+{
+	int ret = 0;
+
+	while (num-- && !ret) {
+		ret = ce1502_write_reg(ce, regs->addr, regs->val);
+		regs++;
+	}
 
 	return ret;
 }
@@ -572,6 +686,9 @@ static int ce1502_s_ctrl(struct v4l2_ctrl *ctrl)
 
 	if (ctrl->id == V4L2_CID_FLASH_LED_MODE) {
 		guard(mutex)(&ce->still_lock);
+		/* Only without power the chip goes back to the preview */
+		if (ce->bursting && ctrl->val == V4L2_FLASH_LED_MODE_TORCH)
+			return -EBUSY;
 		return ce1502_set_lamp(ce, ctrl->val == V4L2_FLASH_LED_MODE_TORCH);
 	}
 
@@ -582,7 +699,16 @@ static int ce1502_s_ctrl(struct v4l2_ctrl *ctrl)
 	/* In between two still pictures, so that it is for the whole of the next */
 	guard(mutex)(&ce->still_lock);
 
+	/* Nothing in the chip looks at the pictures then */
+	if (ce->bursting)
+		return -EBUSY;
+
 	switch (ctrl->id) {
+	case V4L2_CID_CE1502_RAW_BURST:
+		if (ctrl->val && ce->lamp)
+			return -EBUSY;
+		ce->burst = ctrl->val;
+		return 0;
 	case V4L2_CID_BRIGHTNESS:
 		return ce1502_set_image(ce, CE1502_IMAGE_BRIGHTNESS, ctrl->val + 4);
 	case V4L2_CID_EXPOSURE_METERING:
@@ -711,6 +837,15 @@ static const struct v4l2_ctrl_config ce1502_focus_area = {
 	.flags = V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
 };
 
+static const struct v4l2_ctrl_config ce1502_raw_burst = {
+	.ops = &ce1502_ctrl_ops,
+	.id = V4L2_CID_CE1502_RAW_BURST,
+	.name = "Raw Burst",
+	.type = V4L2_CTRL_TYPE_BOOLEAN,
+	.max = 1,
+	.step = 1,
+};
+
 static int ce1502_init_ctrls(struct ce1502 *ce)
 {
 	struct v4l2_ctrl_handler *hdl = &ce->ctrls;
@@ -772,6 +907,7 @@ static int ce1502_init_ctrls(struct ce1502 *ce)
 		v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FLASH_STROBE, 0, 0, 0, 0);
 	}
 	ce->af_area = v4l2_ctrl_new_custom(hdl, &ce1502_focus_area, NULL);
+	v4l2_ctrl_new_custom(hdl, &ce1502_raw_burst, NULL);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_START, 0, 0, 0, 0);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_STOP, 0, 0, 0, 0);
 	ctrl = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_STATUS, 0,
@@ -974,12 +1110,161 @@ static int ce1502_take_still(struct ce1502 *ce)
 	return events[5] & CE1502_EVENTS_SENT ? 0 : -EIO;
 }
 
+/* Wait until the sensor is at the first line, or a bit after, of another picture */
+static int ce1502_wait_line(struct ce1502 *ce, u32 first)
+{
+	unsigned long end = jiffies + msecs_to_jiffies(1000);
+	bool next = false;
+	u32 line, last = 0;
+	int ret;
+
+	while (!READ_ONCE(ce->still_stop)) {
+		ret = ce1502_read_reg(ce, CE1502_REG_SENSOR_LINE, &line);
+		if (ret)
+			return ret;
+		if (line < last)
+			next = true;
+		if (next && line >= first && line < CE1502_SEND_LAST_LINE)
+			return 0;
+		if (time_after(jiffies, end))
+			return -ETIMEDOUT;
+		last = line;
+		usleep_range(1000, 1500);
+	}
+
+	return -ECANCELED;
+}
+
+static int ce1502_wait_series(struct ce1502 *ce)
+{
+	u8 cmd = CE1502_CMD_SERIES_BUSY;
+	u8 busy[2];
+	int ret, err;
+
+	ret = read_poll_timeout(ce1502_read_buf, err, err || !busy[1], 5000, 500000, false,
+				ce, &cmd, 1, busy, sizeof(busy));
+
+	return err ?: ret;
+}
+
+static int ce1502_wait_sent(struct ce1502 *ce)
+{
+	unsigned int i;
+	u32 val;
+	int ret;
+
+	for (i = 0; i < 100; i++) {
+		ret = ce1502_read_reg(ce, CE1502_REG_SEND, &val);
+		if (ret || !(val & CE1502_SEND_BUSY))
+			return ret;
+		usleep_range(5000, 6000);
+	}
+
+	return -ETIMEDOUT;
+}
+
+/* How long the sensor takes for a picture then, a long exposure makes it slower */
+static unsigned int ce1502_frame_ms(const struct ce1502_state *state)
+{
+	s16 stops = get_unaligned_le16(&state->exposure[0]);
+	unsigned int ms = 110;
+
+	/* In hundredths of a stop, 0 is a second */
+	if (stops < 400)
+		ms = max(ms, 1000U >> (max_t(s16, stops, 200) / 100));
+
+	return ms;
+}
+
+/*
+ * The firmware has a mode that takes finished pictures all the time and sends
+ * them from its memory. Here the raw ones go there instead. The processor does
+ * not get any then, so the exposure has to be right before that.
+ */
+static int ce1502_start_burst(struct ce1502 *ce)
+{
+	struct ce1502_state state;
+	int ret;
+
+	/* The preview is on after the start, but not after a still picture */
+	ret = ce1502_stop(ce);
+	if (!ret)
+		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_FORMAT, 0x1c, 0x05, 0x00, CE1502_SHOT_YUV);
+	if (!ret)
+		ret = ce1502_cmd(ce, CE1502_CMD_SERIES_SETUP, 0xff);
+	if (!ret)
+		ret = ce1502_wait_series(ce);
+	if (!ret)
+		ret = ce1502_cmd(ce, CE1502_CMD_SERIES, CE1502_SERIES_START);
+	if (!ret)
+		ret = ce1502_wait(ce, CE1502_CMD_STATUS, 0xff, CE1502_STATUS_SERIES, 1000);
+	if (!ret)
+		ret = ce1502_set_lock(ce);
+	if (ret)
+		return ret;
+
+	/* Two pictures until the sensor has it */
+	msleep(250);
+	ret = ce1502_read_state(ce, &state);
+	if (ret)
+		return ret;
+	scoped_guard(spinlock, &ce->still_state_lock)
+		ce->still_state = state;
+
+	/*
+	 * A line that is on its way when this changes stays in there, and all of
+	 * the pictures after it are shifted by a part of it. So it has to stop,
+	 * but not within a picture, or the chip never ends to send that one.
+	 */
+	ret = ce1502_write_reg(ce, CE1502_REG_SENSOR_RUN, CE1502_SENSOR_STOP);
+	if (ret)
+		return ret;
+	msleep(ce1502_frame_ms(&state) + 40);
+	ret = ce1502_wait_sent(ce);
+	if (ret)
+		return ret;
+
+	ret = ce1502_write_regs(ce, ce1502_burst_store, ARRAY_SIZE(ce1502_burst_store));
+	if (!ret)
+		ret = ce1502_write_regs(ce, ce1502_burst_send, ARRAY_SIZE(ce1502_burst_send));
+
+	return ret ?: ce1502_write_reg(ce, CE1502_REG_SENSOR_RUN, CE1502_SENSOR_START);
+}
+
+static int ce1502_burst(struct ce1502 *ce)
+{
+	int ret;
+
+	scoped_guard(mutex, &ce->still_lock) {
+		ce->bursting = true;
+		ret = ce1502_start_burst(ce);
+	}
+
+	while (!ret) {
+		ret = ce1502_wait_line(ce, CE1502_SEND_FIRST_LINE);
+		/* It still sends if the one before was late */
+		if (!ret)
+			ret = ce1502_wait_sent(ce);
+		if (!ret)
+			ret = ce1502_write_reg(ce, CE1502_REG_SEND, 3);
+	}
+
+	return ret == -ECANCELED ? 0 : ret;
+}
+
 static void ce1502_still_work(struct work_struct *work)
 {
 	struct ce1502 *ce = container_of(work, struct ce1502, still_work);
 	int ret;
 
 	while (!READ_ONCE(ce->still_stop)) {
+		if (ce->still == &ce1502_raw_mode && READ_ONCE(ce->burst)) {
+			ret = ce1502_burst(ce);
+			if (ret)
+				dev_err(&ce->client->dev, "no raw pictures: %d\n", ret);
+			return;
+		}
+
 		scoped_guard(mutex, &ce->still_lock)
 			ret = ce1502_take_still(ce);
 		if (ret) {
@@ -1053,9 +1338,16 @@ static int ce1502_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 		cancel_work_sync(&ce->still_work);
 		ce->still = NULL;
 	}
-	ce1502_stop(ce);
 	ce->streaming = false;
 
+	/* The processor does not start again after that, but the firmware does */
+	if (ce->bursting) {
+		ce->bursting = false;
+		pm_runtime_put_sync_suspend(&ce->client->dev);
+		return 0;
+	}
+
+	ce1502_stop(ce);
 	pm_runtime_mark_last_busy(&ce->client->dev);
 	pm_runtime_put_autosuspend(&ce->client->dev);
 

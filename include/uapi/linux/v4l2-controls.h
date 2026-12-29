@@ -262,6 +262,8 @@ enum v4l2_colorfx {
 #define V4L2_CID_USER_CE1502_BASE		(V4L2_CID_USER_BASE + 0x1260)
 /* What to focus on, in the pixels of the preview. None if it is 1920x1920 */
 #define V4L2_CID_CE1502_FOCUS_AREA		(V4L2_CID_USER_CE1502_BASE + 0)
+/* Raw pictures as fast as the sensor gives them, all with the same settings */
+#define V4L2_CID_CE1502_RAW_BURST		(V4L2_CID_USER_CE1502_BASE + 1)
 
 /* MPEG-class control IDs */
 /* The MPEG controls are applicable to all codec controls
