@@ -1410,6 +1410,8 @@
 			assigned-clock-rates = <177780000>, <177780000>,
 					       <177780000>, <200000000>;
 			power-domains = <&mmcc VFE_GDSC>;
+			interconnects = <&mmfab MMFAB_MAS_VFE &afab AFAB_SLV_EBI_CH0>;
+			interconnect-names = "vfe0-mem";
 			iommus = <&vfe_iommu 0
 				  &vfe_iommu 1
 				  &vfe_iommu 2
@@ -1481,6 +1483,11 @@
 				clock-names = "bus";
 				#interconnect-cells = <1>;
 			};
+
+			sfab: interconnect-sfab {
+				compatible = "qcom,apq8064-sfab";
+				#interconnect-cells = <1>;
+			};
 		};
 
 		usb1: usb@12500000 {
@@ -1498,6 +1505,8 @@
 			ahb-burst-config = <0>;
 			phys = <&usb_hs1_phy>;
 			phy-names = "usb-phy";
+			interconnects = <&sfab SFAB_MAS_SPS &afab AFAB_SLV_EBI_CH0>;
+			interconnect-names = "usb-ddr";
 			status = "disabled";
 			#reset-cells = <1>;
 
@@ -1661,6 +1670,7 @@
 			no-1-8-v;
 			dmas = <&sdcc3bam 2>, <&sdcc3bam 1>;
 			dma-names = "tx", "rx";
+			interconnects = <&sfab SFAB_MAS_SPS &afab AFAB_SLV_EBI_CH0>;
 		};
 
 		sdcc3bam: dma-controller@12182000 {
@@ -1718,6 +1728,7 @@
 			cap-mmc-highspeed;
 			dmas = <&sdcc1bam 2>, <&sdcc1bam 1>;
 			dma-names = "tx", "rx";
+			interconnects = <&sfab SFAB_MAS_SPS &afab AFAB_SLV_EBI_CH0>;
 		};
 
 		sdcc1bam: dma-controller@12402000 {
