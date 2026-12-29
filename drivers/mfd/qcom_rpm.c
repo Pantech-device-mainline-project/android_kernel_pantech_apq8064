@@ -69,6 +69,7 @@ struct qcom_rpm {
 #define RPM_REJECTED		BIT(31)
 
 static const struct qcom_rpm_resource apq8064_rpm_resource_table[] = {
+	[QCOM_RPM_RPM_CTL] =			{ 18, 8, 3, 1 },
 	[QCOM_RPM_CXO_CLK] =			{ 25, 9, 5, 1 },
 	[QCOM_RPM_PXO_CLK] =			{ 26, 10, 6, 1 },
 	[QCOM_RPM_APPS_FABRIC_CLK] =		{ 27, 11, 8, 1 },
