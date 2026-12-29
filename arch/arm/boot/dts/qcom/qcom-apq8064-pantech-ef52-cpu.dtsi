@@ -53,11 +53,12 @@
 };
 
 &gpu {
-	vddcx-supply = <&pm8921_s3>;
 	#cooling-cells = <2>;
 };
 
 &kraitcc {
+	/* What the other clocks need of it goes there, too */
+	vddcx-supply = <&pm8921_s3>;
 	status = "okay";
 };
 
