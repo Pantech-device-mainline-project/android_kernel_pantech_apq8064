@@ -90,6 +90,7 @@ struct qcom_wcnss {
 	struct device *pds[WCNSS_MAX_PDS];
 	size_t num_pds;
 	struct regulator_bulk_data *vregs;
+	const struct wcnss_vreg_info *vreg_info;
 	size_t num_vregs;
 
 	struct completion start_done;
@@ -231,6 +232,34 @@ static void wcnss_configure_iris(struct qcom_wcnss *wcnss)
 	msleep(20);
 }
 
+static int wcnss_enable_vregs(struct qcom_wcnss *wcnss)
+{
+	const struct wcnss_vreg_info *info = wcnss->vreg_info;
+	size_t i;
+
+	for (i = 0; i < wcnss->num_vregs; i++)
+		if (info[i].max_voltage)
+			regulator_set_voltage(wcnss->vregs[i].consumer,
+					      info[i].min_voltage,
+					      info[i].max_voltage);
+
+	return regulator_bulk_enable(wcnss->num_vregs, wcnss->vregs);
+}
+
+static void wcnss_disable_vregs(struct qcom_wcnss *wcnss)
+{
+	const struct wcnss_vreg_info *info = wcnss->vreg_info;
+	size_t i;
+
+	regulator_bulk_disable(wcnss->num_vregs, wcnss->vregs);
+
+	/* The voltage of a consumer counts even while it is disabled */
+	for (i = 0; i < wcnss->num_vregs; i++)
+		if (info[i].max_voltage)
+			regulator_set_voltage(wcnss->vregs[i].consumer, 0,
+					      info[i].max_voltage);
+}
+
 static void wcnss_unvote(struct qcom_wcnss *wcnss)
 {
 	int i;
@@ -238,7 +267,7 @@ static void wcnss_unvote(struct qcom_wcnss *wcnss)
 	mutex_lock(&wcnss->iris_lock);
 	if (wcnss->voted) {
 		qcom_iris_disable(wcnss->iris);
-		regulator_bulk_disable(wcnss->num_vregs, wcnss->vregs);
+		wcnss_disable_vregs(wcnss);
 		for (i = wcnss->num_pds - 1; i >= 0; i--) {
 			pm_runtime_put(wcnss->pds[i]);
 			dev_pm_genpd_set_performance_state(wcnss->pds[i], 0);
@@ -274,7 +303,7 @@ static int wcnss_start(struct rproc *rproc)
 		}
 	}
 
-	ret = regulator_bulk_enable(wcnss->num_vregs, wcnss->vregs);
+	ret = wcnss_enable_vregs(wcnss);
 	if (ret)
 		goto disable_pds;
 
@@ -318,7 +347,7 @@ static int wcnss_start(struct rproc *rproc)
 disable_iris:
 	qcom_iris_disable(wcnss->iris);
 disable_regulators:
-	regulator_bulk_disable(wcnss->num_vregs, wcnss->vregs);
+	wcnss_disable_vregs(wcnss);
 disable_pds:
 	for (i--; i >= 0; i--) {
 		pm_runtime_put(wcnss->pds[i]);
@@ -519,16 +548,12 @@ static int wcnss_init_regulators(struct qcom_wcnss *wcnss,
 		return ret;
 
 	for (i = 0; i < num_vregs; i++) {
-		if (info[i].max_voltage)
-			regulator_set_voltage(bulk[i].consumer,
-					      info[i].min_voltage,
-					      info[i].max_voltage);
-
 		if (info[i].load_uA)
 			regulator_set_load(bulk[i].consumer, info[i].load_uA);
 	}
 
 	wcnss->vregs = bulk;
+	wcnss->vreg_info = info;
 	wcnss->num_vregs = num_vregs;
 
 	return 0;
