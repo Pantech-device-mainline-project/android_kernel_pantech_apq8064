@@ -296,13 +296,31 @@ static const struct spm_reg_data spm_reg_8064_cpu = {
 	.pmic_data[0] = 0x0084009C,
 	.pmic_data[1] = 0x00A4001C,
 	.seq = { 0x03, 0x0F, 0x00, 0x24, 0x54, 0x10, 0x09, 0x03, 0x01,
-		0x10, 0x54, 0x30, 0x0C, 0x24, 0x30, 0x0F },
+		0x10, 0x54, 0x30, 0x0C, 0x24, 0x30, 0x0F, 0x00, 0x24,
+		0x54, 0x10, 0x09, 0x07, 0x01, 0x0B, 0x10, 0x54, 0x30,
+		0x0C, 0x24, 0x30, 0x0F },
 	.start_index[PM_SLEEP_MODE_STBY] = 0,
 	.start_index[PM_SLEEP_MODE_SPC] = 2,
+	.start_index[PM_SLEEP_MODE_PC] = 16,
 	.set_vdd = smp_set_vdd_v1_1,
 	.range = &spm_v1_1_regulator_range,
 	.init_uV = 1300000,
 	.ramp_delay = 1250,
+};
+
+/* SPM register data for the L2 cache of 8064 */
+static const struct spm_reg_data spm_reg_8064_l2 = {
+	.reg_offset = spm_reg_offset_v1_1,
+	.pmic_dly = 0x02020204,
+	.pmic_data[0] = 0x00A000AE,
+	.pmic_data[1] = 0x00A00020,
+	.seq = { 0x00, 0x20, 0x34, 0x64, 0x48, 0x07, 0x48, 0x20, 0x50,
+		0x64, 0x04, 0x34, 0x50, 0x0F, 0x00, 0x10, 0x34, 0x64,
+		0x48, 0x07, 0x48, 0x10, 0x50, 0x64, 0x04, 0x34, 0x50,
+		0x0F },
+	.start_index[PM_SLEEP_MODE_GDHS] = 0,
+	.start_index[PM_SLEEP_MODE_PC] = 14,
+	.default_off = true,
 };
 
 static inline void spm_register_write(struct spm_driver_data *drv,
@@ -569,6 +587,8 @@ static const struct of_device_id spm_match_table[] = {
 	  .data = &spm_reg_8974_8084_cpu },
 	{ .compatible = "qcom,apq8064-saw2-v1.1-cpu",
 	  .data = &spm_reg_8064_cpu },
+	{ .compatible = "qcom,apq8064-saw2-v1.1-l2",
+	  .data = &spm_reg_8064_l2 },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, spm_match_table);

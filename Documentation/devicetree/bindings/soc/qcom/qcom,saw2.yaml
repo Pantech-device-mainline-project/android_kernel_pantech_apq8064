@@ -45,6 +45,7 @@ properties:
           - qcom,apq8084-saw2-v2.1-cpu
           - qcom,apq8084-saw2-v2.1-l2
           - qcom,apq8064-saw2-v1.1-cpu
+          - qcom,apq8064-saw2-v1.1-l2
       - const: qcom,saw2
 
   reg:
