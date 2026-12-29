@@ -6,6 +6,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/usb/chipidea.h>
 #include <linux/clk.h>
+#include <linux/interconnect.h>
 #include <linux/reset.h>
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
@@ -39,6 +40,7 @@ struct ci_hdrc_msm {
 	struct clk *iface_clk;
 	struct clk *fs_clk;
 	struct clk *bus_clk;
+	struct icc_path *icc_path;
 	struct ci_hdrc_platform_data pdata;
 	struct reset_controller_dev rcdev;
 	bool secondary_phy;
@@ -104,6 +106,11 @@ static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 			return ret;
 		}
 
+		/* The rate of the bus, and the bursts of the vendor kernel */
+		ret = icc_set_bw(msm_ci->icc_path, MBps_to_icc(60), MBps_to_icc(960));
+		if (ret)
+			dev_warn(dev, "failed to set the bandwidth: %d\n", ret);
+
 		/* use AHB transactor, allow posted data writes */
 		hw_write_id_reg(ci, HS_PHY_AHB_MODE, 0xffffffff, 0x8);
 
@@ -128,6 +135,7 @@ static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 		dev_dbg(dev, "CI_HDRC_CONTROLLER_STOPPED_EVENT received\n");
 		phy_power_off(ci->phy);
 		phy_exit(ci->phy);
+		icc_set_bw(msm_ci->icc_path, 0, 0);
 		break;
 	default:
 		dev_dbg(dev, "unknown ci_hdrc event\n");
@@ -212,6 +220,10 @@ static int ci_hdrc_msm_probe(struct platform_device *pdev)
 	ci->bus_clk = clk = devm_clk_get_optional(&pdev->dev, "bus");
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
+
+	ci->icc_path = devm_of_icc_get(&pdev->dev, NULL);
+	if (IS_ERR(ci->icc_path))
+		return PTR_ERR(ci->icc_path);
 
 	ci->base = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(ci->base))
