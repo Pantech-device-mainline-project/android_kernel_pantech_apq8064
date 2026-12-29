@@ -11,13 +11,14 @@ maintainers:
 
 description:
   The fabrics between the masters of the Qualcomm APQ8064 and its memory. Their
-  clocks belong to the RPM.
+  clocks and their arbitration belong to the RPM, which they are a child of.
 
 properties:
   compatible:
     enum:
       - qcom,apq8064-afab
       - qcom,apq8064-mmfab
+      - qcom,apq8064-sfab
 
   clocks:
     minItems: 1
@@ -36,8 +37,6 @@ properties:
 
 required:
   - compatible
-  - clocks
-  - clock-names
   - '#interconnect-cells'
 
 allOf:
@@ -52,12 +51,34 @@ allOf:
           minItems: 2
         clock-names:
           minItems: 2
-    else:
+      required:
+        - clocks
+        - clock-names
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,apq8064-mmfab
+    then:
       properties:
         clocks:
           maxItems: 1
         clock-names:
           maxItems: 1
+      required:
+        - clocks
+        - clock-names
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,apq8064-sfab
+    then:
+      properties:
+        clocks: false
+        clock-names: false
 
 additionalProperties: false
 
