@@ -53,6 +53,7 @@
 };
 
 &gpu {
+	vddcx-supply = <&pm8921_s3>;
 	#cooling-cells = <2>;
 };
 
@@ -64,6 +65,7 @@
 	compatible = "qcom,krait-l2-cache", "cache";
 	clocks = <&kraitcc 4>;
 	operating-points-v2 = <&l2_opp_table>;
+	vddcx-supply = <&pm8921_s3>;
 	/* The cores reach the memory through the cache */
 	interconnects = <&afab AFAB_MAS_AMPSS_M0 &afab AFAB_SLV_EBI_CH0>;
 };

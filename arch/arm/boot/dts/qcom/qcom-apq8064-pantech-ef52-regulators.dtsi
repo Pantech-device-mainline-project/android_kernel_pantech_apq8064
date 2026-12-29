@@ -37,12 +37,13 @@
 		};
 
 		/*
-		 * VDDCX. The vendor kernel votes for 0.945 V to 1.15 V depending
-		 * on the clocks; nothing does this here, so use the maximum.
+		 * VDDCX. Only the L2 cache above 648 MHz and the GPU above
+		 * 325 MHz need 1.15 V. The lowest level of the vendor kernel,
+		 * 0.945 V, is not for a running core: they ask for 1.05 V.
 		 */
 		pm8921_s3: s3 {
 			regulator-always-on;
-			regulator-min-microvolt = <1150000>;
+			regulator-min-microvolt = <1050000>;
 			regulator-max-microvolt = <1150000>;
 			qcom,switch-mode-frequency = <4800000>;
 			qcom,force-mode = <QCOM_RPM_FORCE_MODE_HPM>;
