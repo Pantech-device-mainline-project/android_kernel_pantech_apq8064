@@ -319,9 +319,11 @@ static irqreturn_t qcom_mpm_handler(int irq, void *dev_id)
 			struct irq_desc *desc = irq_resolve_mapping(priv->domain, pin);
 			struct irq_data *d = &desc->irq_data;
 
-			if (!irqd_is_level_type(d))
-				irq_set_irqchip_state(d->irq,
-						IRQCHIP_STATE_PENDING, true);
+			/* not every GPIO controller can be made pending */
+			if (!irqd_is_level_type(d) &&
+			    irq_set_irqchip_state(d->irq,
+						  IRQCHIP_STATE_PENDING, true))
+				generic_handle_irq_safe(d->irq);
 			ret = IRQ_HANDLED;
 		}
 	}
