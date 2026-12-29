@@ -154,6 +154,15 @@ static int krait_l2_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* The digital supply of the chip, where the OPPs have a voltage for it */
+	if (of_property_present(dev->of_node, "vddcx-supply")) {
+		static const char * const supplies[] = { "vddcx", NULL };
+
+		ret = devm_pm_opp_set_regulators(dev, supplies);
+		if (ret)
+			return dev_err_probe(dev, ret, "no supply\n");
+	}
+
 	ret = devm_pm_opp_of_add_table(dev);
 	if (ret)
 		return dev_err_probe(dev, ret, "no OPP table\n");
