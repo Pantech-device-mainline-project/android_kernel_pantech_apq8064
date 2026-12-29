@@ -71,6 +71,8 @@ properties:
       - 1 # SMB3XX_SOFT_TEMP_COMPENSATE_CURRENT Current compensation
       - 2 # SMB3XX_SOFT_TEMP_COMPENSATE_VOLTAGE Voltage compensation
 
+  wakeup-source: true
+
   summit,inok-polarity:
     description: |
       Polarity of INOK signal indicating presence of external power supply.
