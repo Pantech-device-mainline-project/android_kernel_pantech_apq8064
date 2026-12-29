@@ -57,6 +57,34 @@ static const struct clk_parent_data gcc_cxo[] = {
 		},							      \
 	}
 
+#define DEFINE_CLK_RPM_XO_BRANCH(_name, r_id, _parent, r)		      \
+	static struct clk_rpm clk_rpm_##_name##_a_clk;			      \
+	static struct clk_rpm clk_rpm_##_name##_clk = {			      \
+		.rpm_clk_id = (r_id),					      \
+		.peer = &clk_rpm_##_name##_a_clk,			      \
+		.branch = true,						      \
+		.rate = (r),						      \
+		.hw.init = &(struct clk_init_data){			      \
+			.ops = &clk_rpm_branch_ops,			      \
+			.name = #_name "_clk",				      \
+			.parent_data = _parent,				      \
+			.num_parents = ARRAY_SIZE(_parent),		      \
+		},							      \
+	};								      \
+	static struct clk_rpm clk_rpm_##_name##_a_clk = {		      \
+		.rpm_clk_id = (r_id),					      \
+		.peer = &clk_rpm_##_name##_clk,				      \
+		.active_only = true,					      \
+		.branch = true,						      \
+		.rate = (r),						      \
+		.hw.init = &(struct clk_init_data){			      \
+			.ops = &clk_rpm_branch_ops,			      \
+			.name = #_name "_a_clk",			      \
+			.parent_data = _parent,				      \
+			.num_parents = ARRAY_SIZE(_parent),		      \
+		},							      \
+	}
+
 #define DEFINE_CLK_RPM_XO_BUFFER(_name, offset)				      \
 	static struct clk_rpm clk_rpm_##_name##_clk = {			      \
 		.rpm_clk_id = QCOM_RPM_CXO_BUFFERS,			      \
@@ -115,7 +143,7 @@ static DEFINE_MUTEX(rpm_clk_lock);
 static int clk_rpm_handoff(struct clk_rpm *r)
 {
 	int ret;
-	u32 value = INT_MAX;
+	u32 value = r->branch ? 1 : INT_MAX;
 
 	/*
 	 * The vendor tree simply reads the status for this
@@ -364,6 +392,12 @@ static unsigned long clk_rpm_recalc_rate(struct clk_hw *hw,
 	return r->rate;
 }
 
+static const struct clk_ops clk_rpm_branch_ops = {
+	.prepare	= clk_rpm_prepare,
+	.unprepare	= clk_rpm_unprepare,
+	.recalc_rate	= clk_rpm_recalc_rate,
+};
+
 static const struct clk_ops clk_rpm_xo_ops = {
 	.prepare	= clk_rpm_xo_prepare,
 	.unprepare	= clk_rpm_xo_unprepare,
@@ -400,6 +434,9 @@ DEFINE_CLK_RPM(nss_fabric_1, QCOM_RPM_NSS_FABRIC_1_CLK);
 
 DEFINE_CLK_RPM_FIXED(pll4, QCOM_RPM_PLL_4, 540672000);
 
+DEFINE_CLK_RPM_XO_BRANCH(pxo, QCOM_RPM_PXO_CLK, gcc_pxo, 27000000);
+DEFINE_CLK_RPM_XO_BRANCH(cxo, QCOM_RPM_CXO_CLK, gcc_cxo, 19200000);
+
 DEFINE_CLK_RPM_XO_BUFFER(xo_d0, 0);
 DEFINE_CLK_RPM_XO_BUFFER(xo_d1, 8);
 DEFINE_CLK_RPM_XO_BUFFER(xo_a0, 16);
@@ -434,6 +471,10 @@ static const struct rpm_clk_desc rpm_clk_msm8660 = {
 };
 
 static struct clk_rpm *apq8064_clks[] = {
+	[RPM_PXO_CLK] = &clk_rpm_pxo_clk,
+	[RPM_PXO_A_CLK] = &clk_rpm_pxo_a_clk,
+	[RPM_CXO_CLK] = &clk_rpm_cxo_clk,
+	[RPM_CXO_A_CLK] = &clk_rpm_cxo_a_clk,
 	[RPM_APPS_FABRIC_CLK] = &clk_rpm_afab_clk,
 	[RPM_APPS_FABRIC_A_CLK] = &clk_rpm_afab_a_clk,
 	[RPM_CFPB_CLK] = &clk_rpm_cfpb_clk,
@@ -586,6 +627,7 @@ static int __init rpm_clk_init(void)
 	return platform_driver_register(&rpm_clk_driver);
 }
 core_initcall(rpm_clk_init);
+
 
 static void __exit rpm_clk_exit(void)
 {
