@@ -13,6 +13,7 @@
 #include <linux/slab.h>
 
 #include "clk-krait.h"
+#include "clk-vdd.h"
 
 enum {
 	cpu0_mux = 0,
@@ -384,12 +385,16 @@ static int krait_cc_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	unsigned long cur_rate, aux_rate;
-	int cpu;
+	int cpu, ret;
 	struct clk_hw *mux, *l2_pri_mux;
 	struct clk *clk, **clks;
 	bool unique_aux = !!device_get_match_data(dev);
 	/* QSB is too slow to be left as the safe clock, if it runs at all */
 	bool sec_to_aux = !unique_aux || of_machine_is_compatible("qcom,apq8064");
+
+	ret = devm_clk_vdd_register(dev);
+	if (ret)
+		return ret;
 
 	/* Rate is 1 because 0 causes problems for __clk_mux_determine_rate */
 	clk = clk_register_fixed_rate(dev, "qsb", NULL, 0, 1);

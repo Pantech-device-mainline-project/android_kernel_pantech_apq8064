@@ -6,6 +6,7 @@
 
 #include <linux/clk-provider.h>
 
+struct clk_vdd;
 struct regmap;
 
 /**
@@ -16,6 +17,8 @@ struct regmap;
  * @enable_mask: mask when using regmap enable/disable ops
  * @enable_is_inverted: flag to indicate set enable_mask bits to disable
  *                      when using clock_enable_regmap and friends APIs.
+ * @vdd:	the voltage it needs by its rate, if it has to vote for that
+ * @vdd_level:	the level it votes for
  */
 struct clk_regmap {
 	struct clk_hw hw;
@@ -23,6 +26,8 @@ struct clk_regmap {
 	unsigned int enable_reg;
 	unsigned int enable_mask;
 	bool enable_is_inverted;
+	const struct clk_vdd *vdd;
+	unsigned int vdd_level;
 };
 
 static inline struct clk_regmap *to_clk_regmap(struct clk_hw *hw)

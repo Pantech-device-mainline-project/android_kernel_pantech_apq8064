@@ -13,6 +13,7 @@
 #include <asm/div64.h>
 
 #include "clk-rcg.h"
+#include "clk-vdd.h"
 #include "common.h"
 
 static u32 ns_to_src(struct src_sel *s, u32 ns)
@@ -513,6 +514,23 @@ static int __clk_rcg_set_rate(struct clk_rcg *rcg, const struct freq_tbl *f)
 	return 0;
 }
 
+static int clk_rcg_set_rate_vdd(struct clk_rcg *rcg, const struct freq_tbl *f)
+{
+	int ret;
+
+	ret = clk_vdd_pre_rate(&rcg->clkr, f->freq);
+	if (ret)
+		return ret;
+
+	ret = __clk_rcg_set_rate(rcg, f);
+	if (ret)
+		return ret;
+
+	clk_vdd_post_rate(&rcg->clkr, f->freq);
+
+	return 0;
+}
+
 static int clk_rcg_set_rate(struct clk_hw *hw, unsigned long rate,
 			    unsigned long parent_rate)
 {
@@ -523,7 +541,7 @@ static int clk_rcg_set_rate(struct clk_hw *hw, unsigned long rate,
 	if (!f)
 		return -EINVAL;
 
-	return __clk_rcg_set_rate(rcg, f);
+	return clk_rcg_set_rate_vdd(rcg, f);
 }
 
 static int clk_rcg_set_floor_rate(struct clk_hw *hw, unsigned long rate,
@@ -536,7 +554,7 @@ static int clk_rcg_set_floor_rate(struct clk_hw *hw, unsigned long rate,
 	if (!f)
 		return -EINVAL;
 
-	return __clk_rcg_set_rate(rcg, f);
+	return clk_rcg_set_rate_vdd(rcg, f);
 }
 
 static int clk_rcg_bypass_set_rate(struct clk_hw *hw, unsigned long rate,
@@ -799,12 +817,23 @@ static int __clk_dyn_rcg_set_rate(struct clk_hw *hw, unsigned long rate)
 {
 	struct clk_dyn_rcg *rcg = to_clk_dyn_rcg(hw);
 	const struct freq_tbl *f;
+	int ret;
 
 	f = qcom_find_freq(rcg->freq_tbl, rate);
 	if (!f)
 		return -EINVAL;
 
-	return configure_bank(rcg, f);
+	ret = clk_vdd_pre_rate(&rcg->clkr, f->freq);
+	if (ret)
+		return ret;
+
+	ret = configure_bank(rcg, f);
+	if (ret)
+		return ret;
+
+	clk_vdd_post_rate(&rcg->clkr, f->freq);
+
+	return 0;
 }
 
 static int clk_dyn_rcg_set_rate(struct clk_hw *hw, unsigned long rate,
@@ -820,6 +849,8 @@ static int clk_dyn_rcg_set_rate_and_parent(struct clk_hw *hw,
 }
 
 const struct clk_ops clk_rcg_ops = {
+	.prepare = clk_vdd_prepare,
+	.unprepare = clk_vdd_unprepare,
 	.enable = clk_enable_regmap,
 	.disable = clk_disable_regmap,
 	.get_parent = clk_rcg_get_parent,
@@ -831,6 +862,8 @@ const struct clk_ops clk_rcg_ops = {
 EXPORT_SYMBOL_GPL(clk_rcg_ops);
 
 const struct clk_ops clk_rcg_floor_ops = {
+	.prepare = clk_vdd_prepare,
+	.unprepare = clk_vdd_unprepare,
 	.enable = clk_enable_regmap,
 	.disable = clk_disable_regmap,
 	.get_parent = clk_rcg_get_parent,
@@ -900,6 +933,8 @@ const struct clk_ops clk_rcg_lcc_ops = {
 EXPORT_SYMBOL_GPL(clk_rcg_lcc_ops);
 
 const struct clk_ops clk_dyn_rcg_ops = {
+	.prepare = clk_vdd_prepare,
+	.unprepare = clk_vdd_unprepare,
 	.enable = clk_enable_regmap,
 	.is_enabled = clk_is_enabled_regmap,
 	.disable = clk_disable_regmap,
