@@ -247,6 +247,10 @@ struct smb347_charger {
 	bool			mains_online;
 	bool			usb_online;
 	bool			irq_unsupported;
+	/* protects the two below, and is held while an interrupt is handled */
+	struct mutex		irq_lock;
+	bool			suspended;
+	bool			irq_deferred;
 	bool			hw_ready;
 	bool			usb_vbus_enabled;
 	bool			use_apsd;
@@ -1124,9 +1128,8 @@ fail:
 	return ret;
 }
 
-static irqreturn_t smb347_interrupt(int irq, void *data)
+static irqreturn_t smb347_handle_irq(struct smb347_charger *smb)
 {
-	struct smb347_charger *smb = data;
 	unsigned int stat_c, irqstat_c, irqstat_d, irqstat_e;
 	bool handled = false;
 	int ret;
@@ -1267,6 +1270,31 @@ static inline int smb347_irq_enable(struct smb347_charger *smb)
 static inline int smb347_irq_disable(struct smb347_charger *smb)
 {
 	return smb347_irq_set(smb, false);
+}
+
+/* Long enough to find out what kind of port the cable leads to */
+#define SMB347_WAKEUP_MS			2000
+
+static irqreturn_t smb347_interrupt(int irq, void *data)
+{
+	struct smb347_charger *smb = data;
+
+	/* stay up until those that a change is reported to have run */
+	pm_wakeup_event(smb->dev, SMB347_WAKEUP_MS);
+
+	guard(mutex)(&smb->irq_lock);
+
+	/*
+	 * It wakes the system up, but the I2C bus is not back before the
+	 * device is resumed: leave it to that.
+	 */
+	if (smb->suspended) {
+		smb->irq_deferred = true;
+		disable_irq_nosync(irq);
+		return IRQ_HANDLED;
+	}
+
+	return smb347_handle_irq(smb);
 }
 
 static int smb347_irq_init(struct smb347_charger *smb,
@@ -1889,6 +1917,7 @@ static int smb347_probe(struct i2c_client *client)
 	smb->dev = &client->dev;
 	smb->id = id->driver_data;
 	mutex_init(&smb->lock);
+	mutex_init(&smb->irq_lock);
 	INIT_DELAYED_WORK(&smb->apsd_work, smb347_apsd_work);
 	i2c_set_clientdata(client, smb);
 
@@ -1989,6 +2018,35 @@ static void smb347_shutdown(struct i2c_client *client)
 	smb347_remove(client);
 }
 
+static int smb347_suspend(struct device *dev)
+{
+	struct smb347_charger *smb = i2c_get_clientdata(to_i2c_client(dev));
+
+	guard(mutex)(&smb->irq_lock);
+	smb->suspended = true;
+
+	return 0;
+}
+
+static int smb347_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct smb347_charger *smb = i2c_get_clientdata(client);
+
+	guard(mutex)(&smb->irq_lock);
+	smb->suspended = false;
+	if (smb->irq_deferred) {
+		smb->irq_deferred = false;
+		pm_wakeup_event(dev, SMB347_WAKEUP_MS);
+		smb347_handle_irq(smb);
+		enable_irq(client->irq);
+	}
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(smb347_pm_ops, smb347_suspend, smb347_resume);
+
 static const struct i2c_device_id smb347_id[] = {
 	{ .name = "smb345", .driver_data = SMB345 },
 	{ .name = "smb347", .driver_data = SMB347 },
@@ -2009,6 +2067,7 @@ static struct i2c_driver smb347_driver = {
 	.driver = {
 		.name = "smb347",
 		.of_match_table = smb3xx_of_match,
+		.pm = pm_sleep_ptr(&smb347_pm_ops),
 	},
 	.probe = smb347_probe,
 	.remove = smb347_remove,
