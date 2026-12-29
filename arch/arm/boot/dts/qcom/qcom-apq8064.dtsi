@@ -88,6 +88,7 @@
 			compatible = "cache";
 			cache-level = <2>;
 			cache-unified;
+			qcom,saw = <&saw_l2>;
 		};
 
 		idle-states {
@@ -795,6 +796,7 @@
 			interrupt-controller;
 			#interrupt-cells = <2>;
 			interrupts = <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>;
+			wakeup-parent = <&mpm>;
 
 			pinctrl-names = "default";
 			pinctrl-0 = <&ps_hold_default_state>;
@@ -804,6 +806,23 @@
 			compatible = "qcom,sfpb-mutex";
 			reg = <0x01200600 0x100>;
 			#hwlock-cells = <1>;
+		};
+
+		/* Takes the wakeup interrupts while PXO is off */
+		mpm: interrupt-controller {
+			compatible = "qcom,apq8064-mpm";
+			qcom,rpm-msg-ram = <&rpm>;
+			interrupts = <GIC_SPI 20 IRQ_TYPE_EDGE_RISING>;
+			qcom,ipc = <&l2cc 0x8 1>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#power-domain-cells = <0>;
+			interrupt-parent = <&intc>;
+			qcom,mpm-pin-count = <64>;
+			qcom,mpm-pin-map = <16 188>, /* USB3 HS */
+					   <25 100>, /* USB1 HS */
+					   <27 79>,  /* HDMI */
+					   <31 215>; /* USB4 HS */
 		};
 
 		intc: interrupt-controller@2000000 {
@@ -915,6 +934,12 @@
 				regulator-min-microvolt = <850000>;
 				regulator-max-microvolt = <1300000>;
 			};
+		};
+
+		saw_l2: power-manager@2012000 {
+			compatible = "qcom,apq8064-saw2-v1.1-l2", "qcom,saw2";
+			reg = <0x02012000 0x1000>;
+			power-domains = <&mpm>;
 		};
 
 		dsps: remoteproc@12000000 {
