@@ -73,6 +73,7 @@
 			interrupts-extended = <&tlmm_pinmux 7 IRQ_TYPE_EDGE_FALLING>;
 			pinctrl-0 = <&charger_irq_default>;
 			pinctrl-names = "default";
+			wakeup-source;
 			monitored-battery = <&battery>;
 			summit,enable-usb-charging;
 			summit,use-apsd;
