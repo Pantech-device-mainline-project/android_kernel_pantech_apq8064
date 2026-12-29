@@ -257,6 +257,30 @@ static int rpm_reg_set_uV_sel(struct regulator_dev *rdev,
 	return ret;
 }
 
+/*
+ * The voltage in the sleep set, which the RPM applies while the whole system
+ * sleeps. All else in the request stays as it is in the active set.
+ */
+static int rpm_reg_set_suspend_uV(struct regulator_dev *rdev, int uV)
+{
+	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
+	const struct rpm_reg_parts *parts = vreg->parts;
+	const struct request_member *req = &parts->uV;
+	u32 val[MAX_REQUEST_LEN];
+
+	if (uV < 0 || ((u32)uV << req->shift) & ~req->mask)
+		return -EINVAL;
+
+	guard(mutex)(&vreg->lock);
+
+	memcpy(val, vreg->val, sizeof(val));
+	val[req->word] &= ~req->mask;
+	val[req->word] |= (u32)uV << req->shift;
+
+	return qcom_rpm_write(vreg->rpm, QCOM_RPM_SLEEP_STATE, vreg->resource,
+			      val, parts->request_len);
+}
+
 static int rpm_reg_get_voltage(struct regulator_dev *rdev)
 {
 	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
@@ -412,6 +436,7 @@ static const struct regulator_ops uV_ops = {
 
 	.set_voltage_sel = rpm_reg_set_uV_sel,
 	.get_voltage = rpm_reg_get_voltage,
+	.set_suspend_voltage = rpm_reg_set_suspend_uV,
 
 	.enable = rpm_reg_uV_enable,
 	.disable = rpm_reg_uV_disable,
