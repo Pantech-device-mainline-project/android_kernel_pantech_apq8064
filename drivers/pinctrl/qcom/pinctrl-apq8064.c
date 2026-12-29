@@ -608,6 +608,18 @@ static const struct msm_pingroup apq8064_groups[] = {
 
 #define NUM_GPIO_PINGROUPS 90
 
+static const struct msm_gpio_wakeirq_map apq8064_mpm_map[] = {
+	{ 6, 55 }, { 7, 11 }, { 10, 53 }, { 11, 12 }, { 15, 14 },
+	{ 18, 52 }, { 19, 35 }, { 22, 29 }, { 23, 36 }, { 26, 1 },
+	{ 29, 51 }, { 30, 38 }, { 32, 50 }, { 34, 49 }, { 36, 9 },
+	{ 38, 48 }, { 39, 34 }, { 41, 37 }, { 42, 41 }, { 44, 33 },
+	{ 45, 47 }, { 47, 46 }, { 49, 45 }, { 50, 44 }, { 52, 13 },
+	{ 55, 43 }, { 56, 42 }, { 58, 20 }, { 61, 19 }, { 63, 24 },
+	{ 65, 23 }, { 72, 30 }, { 73, 4 }, { 74, 5 }, { 75, 6 },
+	{ 76, 7 }, { 77, 8 }, { 81, 54 }, { 82, 56 }, { 83, 15 },
+	{ 84, 10 }, { 88, 2 },
+};
+
 static const struct msm_pinctrl_soc_data apq8064_pinctrl = {
 	.pins = apq8064_pins,
 	.npins = ARRAY_SIZE(apq8064_pins),
@@ -616,6 +628,8 @@ static const struct msm_pinctrl_soc_data apq8064_pinctrl = {
 	.groups = apq8064_groups,
 	.ngroups = ARRAY_SIZE(apq8064_groups),
 	.ngpios = NUM_GPIO_PINGROUPS,
+	.wakeirq_map = apq8064_mpm_map,
+	.nwakeirq_map = ARRAY_SIZE(apq8064_mpm_map),
 };
 
 static int apq8064_pinctrl_probe(struct platform_device *pdev)
