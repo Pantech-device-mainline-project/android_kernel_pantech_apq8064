@@ -27,7 +27,7 @@
 	clocks = <&gcc USB_HSIC_SYSTEM_CLK>,
 		 <&gcc USB_HSIC_H_CLK>,
 		 <&gcc USB_HSIC_XCVR_FS_CLK>,
-		 <&rpmcc RPM_DAYTONA_FABRIC_CLK>;
+		 <&rpmcc RPM_DAYTONA_FABRIC_A_CLK>;
 	clock-names = "core", "iface", "fs", "bus";
 
 	status = "okay";

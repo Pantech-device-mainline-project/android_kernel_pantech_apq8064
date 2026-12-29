@@ -8,7 +8,7 @@
 &usb1 {
 	clocks = <&gcc USB_HS1_XCVR_CLK>,
 		 <&gcc USB_HS1_H_CLK>,
-		 <&rpmcc RPM_DAYTONA_FABRIC_CLK>;
+		 <&rpmcc RPM_DAYTONA_FABRIC_A_CLK>;
 	clock-names = "core", "iface", "bus";
 
 	dr_mode = "peripheral";
