@@ -6,6 +6,7 @@
  * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
@@ -32,8 +33,13 @@
 #define AS0260_REG_FRAME_LINES		0x300a
 #define AS0260_REG_EXPOSURE		0x3012
 #define AS0260_REG_GAIN			0x305e
-#define AS0260_GAIN_ANALOG_MASK			GENMASK(6, 0)
-#define AS0260_GAIN_DIGITAL_SHIFT		7
+#define AS0260_GAIN_FINE			GENMASK(6, 0)
+#define AS0260_GAIN_HALF_MORE			BIT(7)	/* only without the next but one */
+#define AS0260_GAIN_THIRDS			GENMASK(9, 8)
+#define AS0260_GAIN_COLUMN			GENMASK(11, 10)
+#define AS0260_GAIN_DIGITAL			GENMASK(15, 12)
+#define AS0260_REG_RED_GAIN		0x32d4
+#define AS0260_REG_BLUE_GAIN		0x32da
 #define AS0260_REG_AE_ALGO		0xa804
 #define AS0260_AE_ALGO_ON			0x00bf
 #define AS0260_AE_ALGO_LOCKED			0x00be
@@ -47,6 +53,7 @@
 #define AS0260_OUTPUT_RAW			0x4282
 #define AS0260_REG_AE_MAX_DIGITAL_GAIN	0xc88a
 #define AS0260_REG_AE_MIN_RATE		0xc890
+#define AS0260_REG_AWB_RATIOS		0xc8ca
 #define AS0260_REG_COLOR_TEMPERATURE	0xc8f2
 #define AS0260_REG_AWB_MODE		0xc941
 #define AS0260_AWB_MODE_MANUAL			0x01
@@ -66,12 +73,9 @@
 #define AS0260_LINES_PER_SECOND		35069
 #define AS0260_FRAME_LINES_MIN		1178	/* 30 frames in a second */
 #define AS0260_EXPOSURE_MARGIN		11
-/* Of both gains. More of the analog one is not linear any more */
 #define AS0260_GAIN_ONE			32
-#define AS0260_GAIN_ANALOG_MIN		16
-#define AS0260_GAIN_ANALOG_MAX		96
-#define AS0260_GAIN_DIGITAL_MAX		384
 #define AS0260_WB_ONE			1024
+#define AS0260_WB_SCALE			8	/* 128 in the registers */
 
 /* Consecutive registers are written at once, up to this many bytes */
 #define AS0260_BURST			32
@@ -146,6 +150,7 @@ struct as0260 {
 		struct v4l2_ctrl *iso;
 	};
 	struct {
+		struct v4l2_ctrl *wb;
 		struct v4l2_ctrl *red;
 		struct v4l2_ctrl *blue;
 	};
@@ -161,6 +166,8 @@ struct as0260 {
 	/* What the controller had before the exposure was set by hand */
 	bool manual;
 	u16 automatic[3];
+	/* The balance to keep while it is locked, also over a stop of the stream */
+	int locked_red, locked_blue, locked_temperature;
 };
 
 #define to_as0260(_sd) container_of(_sd, struct as0260, sd)
@@ -336,10 +343,53 @@ static int as0260_suspend(struct as0260 *as)
 	return ret;
 }
 
-static int as0260_set_wb(struct as0260 *as, s32 val)
+/* The gains of red and blue for three lights, from the table of the vendor */
+static const struct {
+	u16 temperature, red, blue;
+} as0260_lights[] = {
+	{ 2500, 1000, 3192 },
+	{ 3431, 1064, 2576 },
+	{ 6500, 1528, 1768 },
+};
+
+/* The controller has only these when the balance is not automatic. All of one if there is one */
+static int as0260_set_ratios(struct as0260 *as, u16 red, u16 blue)
+{
+	u8 buf[2 + 4 * ARRAY_SIZE(as0260_lights)];
+	int i;
+
+	put_unaligned_be16(AS0260_REG_AWB_RATIOS, buf);
+	for (i = 0; i < ARRAY_SIZE(as0260_lights); i++) {
+		put_unaligned_be16((red ?: as0260_lights[i].red) / AS0260_WB_SCALE,
+				   &buf[2 + 4 * i]);
+		put_unaligned_be16((blue ?: as0260_lights[i].blue) / AS0260_WB_SCALE,
+				   &buf[4 + 4 * i]);
+	}
+
+	return as0260_send(as, buf, sizeof(buf));
+}
+
+/* What the sensor multiplies the colors with */
+static int as0260_get_gains(struct as0260 *as, int *red, int *blue)
+{
+	*red = as0260_read16(as, AS0260_REG_RED_GAIN);
+	if (*red < 0)
+		return *red;
+	*blue = as0260_read16(as, AS0260_REG_BLUE_GAIN);
+	if (*blue < 0)
+		return *blue;
+
+	*red = clamp_t(s32, *red * AS0260_WB_SCALE, as->red->minimum, as->red->maximum);
+	*blue = clamp_t(s32, *blue * AS0260_WB_SCALE, as->blue->minimum, as->blue->maximum);
+
+	return 0;
+}
+
+static int as0260_set_wb(struct as0260 *as)
 {
 	/* The gains for the left and the right end of the color temperatures */
 	static const u8 gains[][6] = {
+		[V4L2_WHITE_BALANCE_MANUAL] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80 },
 		[V4L2_WHITE_BALANCE_AUTO] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x7e },
 		[V4L2_WHITE_BALANCE_INCANDESCENT] = { 0x72, 0x80, 0x90, 0x80, 0x80, 0x80 },
 		[V4L2_WHITE_BALANCE_FLUORESCENT] = { 0x80, 0x80, 0x80, 0xa9, 0x80, 0x8c },
@@ -347,27 +397,59 @@ static int as0260_set_wb(struct as0260 *as, s32 val)
 		[V4L2_WHITE_BALANCE_CLOUDY] = { 0x80, 0x80, 0x80, 0xcb, 0x80, 0x6d },
 	};
 	static const u16 temperatures[] = {
+		[V4L2_WHITE_BALANCE_MANUAL] = 6500,
 		[V4L2_WHITE_BALANCE_INCANDESCENT] = 2500,
 		[V4L2_WHITE_BALANCE_FLUORESCENT] = 4000,
 		[V4L2_WHITE_BALANCE_DAYLIGHT] = 6500,
 		[V4L2_WHITE_BALANCE_CLOUDY] = 6500,
 	};
+	s32 val = as->wb->val;
 	bool automatic = val == V4L2_WHITE_BALANCE_AUTO;
+	bool locked = automatic && as->lock->val & V4L2_LOCK_WHITE_BALANCE;
+	int red = 0, blue = 0, temperature, ret;
 	u8 buf[2 + sizeof(gains[0])];
-	int ret;
 
-	ret = as0260_write8(as, AS0260_REG_AWB_MODE,
-			    automatic ? AS0260_AWB_MODE_AUTO : AS0260_AWB_MODE_MANUAL);
+	if (!locked) {
+		as->locked_red = 0;
+		temperature = temperatures[val];
+	} else {
+		if (!as->locked_red) {
+			/* There is nothing to keep before the start */
+			if (!as->streaming)
+				return 0;
+			ret = as0260_read16(as, AS0260_REG_COLOR_TEMPERATURE);
+			if (ret < 0)
+				return ret;
+			as->locked_temperature = ret;
+			ret = as0260_get_gains(as, &as->locked_red, &as->locked_blue);
+			if (ret)
+				return ret;
+		}
+		red = as->locked_red;
+		blue = as->locked_blue;
+		temperature = as->locked_temperature;
+		val = V4L2_WHITE_BALANCE_MANUAL;
+	}
+	if (as->wb->val == V4L2_WHITE_BALANCE_MANUAL) {
+		red = as->red->val;
+		blue = as->blue->val;
+	}
+
+	ret = as0260_set_ratios(as, red, blue);
 	if (ret)
 		return ret;
 
 	put_unaligned_be16(AS0260_REG_AWB_GAINS, buf);
 	memcpy(buf + 2, gains[val], sizeof(gains[val]));
 	ret = as0260_send(as, buf, sizeof(buf));
-	if (ret || automatic)
+	if (!ret)
+		ret = as0260_write8(as, AS0260_REG_AWB_MODE, val == V4L2_WHITE_BALANCE_AUTO ?
+				    AS0260_AWB_MODE_AUTO : AS0260_AWB_MODE_MANUAL);
+	/* The matrix of the colors is the one for it */
+	if (ret || val == V4L2_WHITE_BALANCE_AUTO)
 		return ret;
 
-	return as0260_write16(as, AS0260_REG_COLOR_TEMPERATURE, temperatures[val]);
+	return as0260_write16(as, AS0260_REG_COLOR_TEMPERATURE, temperature);
 }
 
 /* Either a longer exposure or more gain in the dark, the rate is in 1/256 */
@@ -432,9 +514,19 @@ static int as0260_restore_exposure(struct as0260 *as)
 /* The registers of the sensor itself, the controller leaves them alone then */
 static int as0260_set_exposure(struct as0260 *as)
 {
+	/* The gains that the controller uses too, in 1/3, and up to where each */
+	static const struct {
+		u16 most, thirds, bits;
+	} stages[] = {
+		{ 250, 3, 0 },
+		{ 500, 6, FIELD_PREP_CONST(AS0260_GAIN_COLUMN, 2) },
+		{ 1000, 12, FIELD_PREP_CONST(AS0260_GAIN_COLUMN, 3) },
+		{ 1600, 16, FIELD_PREP_CONST(AS0260_GAIN_COLUMN, 3) |
+			    FIELD_PREP_CONST(AS0260_GAIN_THIRDS, 1) },
+	};
 	bool manual = as->exposure_auto->val == V4L2_EXPOSURE_MANUAL;
-	u32 lines, gain, analog, digital;
-	int ret = 0;
+	u32 lines, iso, fine;
+	int ret = 0, i = 0;
 
 	if (manual && !as->manual)
 		ret = as0260_save_exposure(as);
@@ -451,12 +543,10 @@ static int as0260_set_exposure(struct as0260 *as)
 
 	/* In 100 us, and at most 0.25 s */
 	lines = max(as->exposure->val * AS0260_LINES_PER_SECOND / 10000, 1);
-	/* The product of both is 1024 for a gain of one */
-	gain = (u32)as0260_isos[as->iso->val] * AS0260_GAIN_ONE * AS0260_GAIN_ONE / 100;
-	analog = clamp(gain / AS0260_GAIN_ONE, AS0260_GAIN_ANALOG_MIN,
-		       AS0260_GAIN_ANALOG_MAX);
-	digital = clamp(DIV_ROUND_CLOSEST(gain, analog), AS0260_GAIN_ONE,
-			AS0260_GAIN_DIGITAL_MAX);
+	iso = as0260_isos[as->iso->val];
+	while (i < ARRAY_SIZE(stages) - 1 && iso > stages[i].most)
+		i++;
+	fine = DIV_ROUND_CLOSEST(iso * AS0260_GAIN_ONE * 3, 100 * stages[i].thirds);
 
 	ret = as0260_write16(as, AS0260_REG_FRAME_LINES,
 			     max(lines + AS0260_EXPOSURE_MARGIN, AS0260_FRAME_LINES_MIN));
@@ -464,11 +554,14 @@ static int as0260_set_exposure(struct as0260 *as)
 		ret = as0260_write16(as, AS0260_REG_EXPOSURE, lines);
 
 	return ret ?: as0260_write16(as, AS0260_REG_GAIN,
-				     digital << AS0260_GAIN_DIGITAL_SHIFT | analog);
+				     FIELD_PREP(AS0260_GAIN_DIGITAL, 1) | stages[i].bits |
+				     FIELD_PREP(AS0260_GAIN_FINE, fine));
 }
 
 static int as0260_get_exposure(struct as0260 *as)
 {
+	/* Both measured, the second one in 1/12 */
+	static const u8 columns[] = { 1, 3, 2, 4 }, twelfths[] = { 12, 16, 24, 48 };
 	int lines, gain, iso, i, nearest = 0;
 
 	lines = as0260_read16(as, AS0260_REG_EXPOSURE);
@@ -480,8 +573,11 @@ static int as0260_get_exposure(struct as0260 *as)
 
 	as->exposure->val = clamp_t(s32, lines * 10000 / AS0260_LINES_PER_SECOND,
 				    as->exposure->minimum, as->exposure->maximum);
-	iso = (gain & AS0260_GAIN_ANALOG_MASK) * (gain >> AS0260_GAIN_DIGITAL_SHIFT) *
-	      100 / (AS0260_GAIN_ONE * AS0260_GAIN_ONE);
+	iso = FIELD_GET(AS0260_GAIN_FINE, gain) * max(FIELD_GET(AS0260_GAIN_DIGITAL, gain), 1) *
+	      columns[FIELD_GET(AS0260_GAIN_COLUMN, gain)] *
+	      twelfths[FIELD_GET(AS0260_GAIN_THIRDS, gain)] * 100 / (AS0260_GAIN_ONE * 12);
+	if (gain & AS0260_GAIN_HALF_MORE && !(gain & AS0260_GAIN_COLUMN))
+		iso = iso * 3 / 2;
 	for (i = 1; i < ARRAY_SIZE(as0260_isos); i++)
 		if (abs(iso - (int)as0260_isos[i]) < abs(iso - (int)as0260_isos[nearest]))
 			nearest = i;
@@ -490,36 +586,10 @@ static int as0260_get_exposure(struct as0260 *as)
 	return 0;
 }
 
-/* What the controller uses for the color temperature that it found */
-static int as0260_get_gains(struct as0260 *as)
-{
-	/* From the table of the vendor, for three lights */
-	static const struct {
-		int temperature, red, blue;
-	} lights[] = {
-		{ 2500, 1000, 3192 },
-		{ 3431, 1064, 2576 },
-		{ 6500, 1528, 1768 },
-	};
-	int val, i, d, span;
-
-	val = as0260_read16(as, AS0260_REG_COLOR_TEMPERATURE);
-	if (val < 0)
-		return val;
-
-	val = clamp(val, lights[0].temperature, lights[2].temperature);
-	i = val > lights[1].temperature;
-	d = val - lights[i].temperature;
-	span = lights[i + 1].temperature - lights[i].temperature;
-	as->red->val = lights[i].red + (lights[i + 1].red - lights[i].red) * d / span;
-	as->blue->val = lights[i].blue + (lights[i + 1].blue - lights[i].blue) * d / span;
-
-	return 0;
-}
-
 static int as0260_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct as0260 *as = container_of(ctrl->handler, struct as0260, ctrls);
+	int red, blue, ret;
 
 	if (!as->streaming)
 		return 0;
@@ -527,8 +597,13 @@ static int as0260_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 	switch (ctrl->id) {
 	case V4L2_CID_EXPOSURE_AUTO:
 		return as0260_get_exposure(as);
-	case V4L2_CID_RED_BALANCE:
-		return as0260_get_gains(as);
+	case V4L2_CID_AUTO_N_PRESET_WHITE_BALANCE:
+		ret = as0260_get_gains(as, &red, &blue);
+		if (ret)
+			return ret;
+		as->red->val = red;
+		as->blue->val = blue;
+		return 0;
 	default:
 		return -EINVAL;
 	}
@@ -562,9 +637,13 @@ static int as0260_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_BRIGHTNESS:
 		return as0260_write16(as, AS0260_REG_GAMMA, gammas[ctrl->val + 4]);
 	case V4L2_CID_AUTO_N_PRESET_WHITE_BALANCE:
-		return as0260_set_wb(as, ctrl->val);
-	case V4L2_CID_EXPOSURE_AUTO:
+		return as0260_set_wb(as);
 	case V4L2_CID_3A_LOCK:
+		ret = as0260_set_wb(as);
+		if (ret)
+			return ret;
+		return as0260_set_exposure(as);
+	case V4L2_CID_EXPOSURE_AUTO:
 		return as0260_set_exposure(as);
 	case V4L2_CID_EXPOSURE_AUTO_PRIORITY:
 		ret = as0260_set_min_rate(as, ctrl->val);
@@ -605,18 +684,19 @@ static int as0260_init_ctrls(struct as0260 *as)
 			  AS0260_LINK_FREQ * 2 / 16 * AS0260_LANES);
 
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_BRIGHTNESS, -4, 4, 1, 0);
-	v4l2_ctrl_new_std_menu(hdl, ops, V4L2_CID_AUTO_N_PRESET_WHITE_BALANCE,
-			       V4L2_WHITE_BALANCE_CLOUDY,
-			       ~(BIT(V4L2_WHITE_BALANCE_AUTO) |
-				 BIT(V4L2_WHITE_BALANCE_INCANDESCENT) |
-				 BIT(V4L2_WHITE_BALANCE_FLUORESCENT) |
-				 BIT(V4L2_WHITE_BALANCE_DAYLIGHT) |
-				 BIT(V4L2_WHITE_BALANCE_CLOUDY)),
-			       V4L2_WHITE_BALANCE_AUTO);
-	as->red = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_RED_BALANCE, 0,
-				    AS0260_WB_ONE * 8, 1, AS0260_WB_ONE);
-	as->blue = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_BLUE_BALANCE, 0,
-				     AS0260_WB_ONE * 8, 1, AS0260_WB_ONE);
+	as->wb = v4l2_ctrl_new_std_menu(hdl, ops, V4L2_CID_AUTO_N_PRESET_WHITE_BALANCE,
+					V4L2_WHITE_BALANCE_CLOUDY,
+					~(BIT(V4L2_WHITE_BALANCE_MANUAL) |
+					  BIT(V4L2_WHITE_BALANCE_AUTO) |
+					  BIT(V4L2_WHITE_BALANCE_INCANDESCENT) |
+					  BIT(V4L2_WHITE_BALANCE_FLUORESCENT) |
+					  BIT(V4L2_WHITE_BALANCE_DAYLIGHT) |
+					  BIT(V4L2_WHITE_BALANCE_CLOUDY)),
+					V4L2_WHITE_BALANCE_AUTO);
+	as->red = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_RED_BALANCE, AS0260_WB_ONE / 4,
+				    AS0260_WB_ONE * 8 - AS0260_WB_SCALE, 1, AS0260_WB_ONE);
+	as->blue = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_BLUE_BALANCE, AS0260_WB_ONE / 4,
+				     AS0260_WB_ONE * 8 - AS0260_WB_SCALE, 1, AS0260_WB_ONE);
 	as->exposure_auto = v4l2_ctrl_new_std_menu(hdl, ops, V4L2_CID_EXPOSURE_AUTO,
 						   V4L2_EXPOSURE_MANUAL, 0,
 						   V4L2_EXPOSURE_AUTO);
@@ -625,7 +705,7 @@ static int as0260_init_ctrls(struct as0260 *as)
 	as->iso = v4l2_ctrl_new_int_menu(hdl, ops, V4L2_CID_ISO_SENSITIVITY,
 					 ARRAY_SIZE(as0260_isos) - 1, 3, as0260_isos);
 	as->lock = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_3A_LOCK, 0,
-				     V4L2_LOCK_EXPOSURE, 0, 0);
+				     V4L2_LOCK_EXPOSURE | V4L2_LOCK_WHITE_BALANCE, 0, 0);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_EXPOSURE_AUTO_PRIORITY, 0, 1, 1, 1);
 	as->hflip = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
 	as->vflip = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
@@ -635,10 +715,7 @@ static int as0260_init_ctrls(struct as0260 *as)
 		return hdl->error;
 	}
 
-	/* Both only tell what it uses */
-	as->red->flags |= V4L2_CTRL_FLAG_READ_ONLY | V4L2_CTRL_FLAG_VOLATILE;
-	as->blue->flags |= V4L2_CTRL_FLAG_READ_ONLY | V4L2_CTRL_FLAG_VOLATILE;
-	v4l2_ctrl_cluster(2, &as->red);
+	v4l2_ctrl_auto_cluster(3, &as->wb, V4L2_WHITE_BALANCE_MANUAL, true);
 	v4l2_ctrl_auto_cluster(3, &as->exposure_auto, V4L2_EXPOSURE_MANUAL, true);
 	v4l2_ctrl_cluster(2, &as->hflip);
 	as->sd.ctrl_handler = hdl;
