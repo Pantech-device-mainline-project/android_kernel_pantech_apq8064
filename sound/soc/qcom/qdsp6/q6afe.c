@@ -34,6 +34,7 @@
 #define AFE_V1_PORT_CMD_START		0x000100ca
 #define AFE_V1_PORT_CMD_STOP		0x000100cb
 #define AFE_V1_PORT_CMD_SLIM_SCH_CONFIG	0x000100e4
+#define AFE_V1_PORT_CMD_IF_CONFIG	0x000100d3
 #define AFE_V1_PORT_GAIN_UNITY		0x2000
 
 #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
@@ -419,6 +420,12 @@ struct afe_v1_port_cmd_slim_sch_cfg {
 	u16 num_channels;
 	u16 reserved;
 	u8 ch_mapping[8];
+} __packed;
+
+/* The internal BT ports take no settings here: the rate comes with the start */
+struct afe_v1_port_cmd_if_cfg {
+	u16 port_id;
+	u16 settings[7];
 } __packed;
 
 struct afe_v1_port_cmd_start {
@@ -1069,6 +1076,7 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		case AFE_PORT_CMD_DEVICE_STOP:
 		case AFE_PORT_CMD_DEVICE_START:
 		case AFE_SVC_CMD_SET_PARAM:
+		case AFE_V1_PORT_CMD_IF_CONFIG:
 		case AFE_V1_PORT_CMD_SLIM_SCH_CONFIG:
 		case AFE_V1_PORT_CMD_START:
 		case AFE_V1_PORT_CMD_STOP:
@@ -1797,19 +1805,32 @@ static int q6afe_v1_port_start(struct q6afe_port *port)
 		.data_format = slim->data_format,
 		.num_channels = slim->num_channels,
 	};
+	struct afe_v1_port_cmd_if_cfg if_cfg = {
+		.port_id = port->id,
+	};
 	struct afe_v1_port_cmd_start start = {
 		.port_id = port->id,
 		.gain = AFE_V1_PORT_GAIN_UNITY,
-		.sample_rate = slim->sample_rate,
 	};
 	int ret;
 
-	if (port->cfg_type != AFE_PARAM_ID_SLIMBUS_CONFIG)
+	switch (port->cfg_type) {
+	case AFE_PARAM_ID_SLIMBUS_CONFIG:
+		memcpy(cfg.ch_mapping, slim->shared_ch_mapping,
+		       sizeof(cfg.ch_mapping));
+		start.sample_rate = slim->sample_rate;
+		ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_SLIM_SCH_CONFIG,
+				    &cfg, sizeof(cfg));
+		break;
+	case AFE_PARAM_ID_INTERNAL_BT_FM_CONFIG:
+		start.sample_rate = port->port_cfg.int_bt_fm.sample_rate;
+		ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_IF_CONFIG,
+				    &if_cfg, sizeof(if_cfg));
+		break;
+	default:
 		return -EOPNOTSUPP;
+	}
 
-	memcpy(cfg.ch_mapping, slim->shared_ch_mapping, sizeof(cfg.ch_mapping));
-
-	ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_SLIM_SCH_CONFIG, &cfg, sizeof(cfg));
 	if (!ret)
 		ret = q6afe_v1_send(port, AFE_V1_PORT_CMD_START, &start, sizeof(start));
 	if (ret)
