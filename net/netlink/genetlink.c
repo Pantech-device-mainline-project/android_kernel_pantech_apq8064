@@ -73,8 +73,10 @@ static DEFINE_IDR(genl_fam_idr);
  * on this group, which no family owns.
  */
 #define GENL_GRP_NETMGR		31
-#define GENL_GRP_NETMGR_BIT \
-	(IS_ENABLED(CONFIG_QCOM_BAM_DMUX_RMNET_COMPAT) ? BIT(GENL_GRP_NETMGR) : 0)
+#define GENL_HAS_NETMGR \
+	(IS_ENABLED(CONFIG_QCOM_BAM_DMUX_RMNET_COMPAT) || \
+	 IS_ENABLED(CONFIG_USB_NET_QMI_WWAN_RMNET_COMPAT))
+#define GENL_GRP_NETMGR_BIT	(GENL_HAS_NETMGR ? BIT(GENL_GRP_NETMGR) : 0)
 
 /*
  * Bitmap of multicast groups that are currently in use.
@@ -1838,8 +1840,7 @@ static int genl_bind(struct net *net, int group)
 	unsigned int id;
 	int ret = -ENOENT;
 
-	if (IS_ENABLED(CONFIG_QCOM_BAM_DMUX_RMNET_COMPAT) &&
-	    group == GENL_GRP_NETMGR)
+	if (GENL_HAS_NETMGR && group == GENL_GRP_NETMGR)
 		return 0;
 
 	down_read(&cb_lock);
