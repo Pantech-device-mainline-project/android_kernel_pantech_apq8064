@@ -8,6 +8,7 @@
 #include <dt-bindings/clock/qcom,lcc-msm8960.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/sound/qcom,q6voice.h>
 
 / {
 	i2c_amplifier: i2c-amplifier {
@@ -65,6 +66,15 @@
 			};
 		};
 
+		/* The calls of the apps, with VoLTE: the modem keeps out of them */
+		voip-dai-link {
+			link-name = "VoIP";
+
+			cpu {
+				sound-dai = <&q6voicedai VOIP_PCM>;
+			};
+		};
+
 		slim-dai-link {
 			link-name = "SLIM Playback";
 
@@ -96,6 +106,48 @@
 				sound-dai = <&wcd9310 1>;
 			};
 		};
+
+		/*
+		 * Bluetooth headset audio (HFP): the WCN3660 carries SCO as PCM
+		 * to the internal BT ports of the LPASS, not over HCI
+		 */
+		int-bt-sco-dai-link {
+			link-name = "INT BT-SCO Playback";
+
+			cpu {
+				sound-dai = <&q6afedai INT_BT_SCO_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&bt_sco_codec 1>;
+			};
+		};
+
+		int-bt-sco-cap-dai-link {
+			link-name = "INT BT-SCO Capture";
+
+			cpu {
+				sound-dai = <&q6afedai INT_BT_SCO_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&bt_sco_codec 1>;
+			};
+		};
+	};
+
+	/* The PCM link to the WCNSS has no codec: the generic 8/16 kHz mono end */
+	bt_sco_codec: bt-sco-codec {
+		compatible = "linux,bt-sco";
+		#sound-dai-cells = <1>;
 	};
 
 	reserved-memory {
