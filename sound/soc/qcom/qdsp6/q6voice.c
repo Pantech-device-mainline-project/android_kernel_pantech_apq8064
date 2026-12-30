@@ -1009,7 +1009,7 @@ static void q6voice_acdb_work(struct work_struct *work)
 int q6voice_set_acdb_id(struct q6voice *v, bool capture, unsigned int id)
 {
 	WRITE_ONCE(v->acdb_id[capture], id);
-	mod_delayed_work(system_wq, &v->acdb_work, msecs_to_jiffies(20));
+	mod_delayed_work(system_percpu_wq, &v->acdb_work, msecs_to_jiffies(20));
 	return 0;
 }
 EXPORT_SYMBOL_GPL(q6voice_set_acdb_id);
