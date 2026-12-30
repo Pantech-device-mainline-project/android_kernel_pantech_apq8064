@@ -25,4 +25,11 @@ int q6cvp_register_cal(struct q6voice_session *cvp, enum q6cvp_cal_type type,
 		       const void *column_info, size_t column_size);
 int q6cvp_deregister_cal(struct q6voice_session *cvp, enum q6cvp_cal_type type);
 
+int q6cvp_register_cal_v1(struct q6voice_session *cvp, enum q6cvp_cal_type type,
+			  dma_addr_t addr, u32 size);
+int q6cvp_deregister_cal_v1(struct q6voice_session *cvp,
+			    enum q6cvp_cal_type type);
+int q6cvp_set_params_v1(struct q6voice_session *cvp, const void *params,
+			size_t size);
+
 #endif /*_Q6_CVP_H */

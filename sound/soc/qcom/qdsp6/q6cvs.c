@@ -124,6 +124,70 @@ int q6cvs_notify(struct q6voice_session *cvs, u32 opcode)
 }
 EXPORT_SYMBOL_GPL(q6cvs_notify);
 
+struct vss_istream_evt_send_dec_buffer_evt {
+	struct apr_hdr hdr;
+
+	u32 media_id;
+	u8 data[Q6CVS_MAX_PACKET];
+} __packed;
+
+/*
+ * Gives the DSP a packet to decode, in the message itself. Without data, the
+ * DSP plays its own silence.
+ */
+int q6cvs_send_packet_v1(struct q6voice_session *cvs, u32 media_type,
+			 const void *data, size_t size)
+{
+	struct vss_istream_evt_send_dec_buffer_evt evt;
+
+	if (size > sizeof(evt.data))
+		return -EINVAL;
+
+	evt.hdr.pkt_size = offsetof(typeof(evt), data) + size;
+	evt.hdr.opcode = VSS_ISTREAM_EVT_SEND_DEC_BUFFER;
+	evt.media_id = media_type;
+	memcpy(evt.data, data, size);
+
+	return q6voice_common_send_nowait(cvs, &evt.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvs_send_packet_v1);
+
+#define VSS_ISTREAM_CMD_REGISTER_CALIBRATION_DATA	0x00011279
+#define VSS_ISTREAM_CMD_DEREGISTER_CALIBRATION_DATA	0x0001127A
+
+struct vss_istream_cmd_register_calibration_data_cmd {
+	struct apr_hdr hdr;
+
+	u32 phys_addr;
+	u32 mem_size;
+} __packed;
+
+/* Registers the calibration of the stream, in memory the session mapped */
+int q6cvs_register_cal_v1(struct q6voice_session *cvs, dma_addr_t addr,
+			  u32 size)
+{
+	struct vss_istream_cmd_register_calibration_data_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_ISTREAM_CMD_REGISTER_CALIBRATION_DATA;
+	cmd.phys_addr = addr;
+	cmd.mem_size = size;
+
+	return q6voice_common_send(cvs, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvs_register_cal_v1);
+
+int q6cvs_deregister_cal_v1(struct q6voice_session *cvs)
+{
+	struct apr_pkt cmd;
+
+	cmd.hdr.pkt_size = APR_HDR_SIZE;
+	cmd.hdr.opcode = VSS_ISTREAM_CMD_DEREGISTER_CALIBRATION_DATA;
+
+	return q6voice_common_send(cvs, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvs_deregister_cal_v1);
+
 static int q6cvs_probe(struct apr_device *adev)
 {
 	return q6voice_common_probe(adev, Q6VOICE_SERVICE_CVS);
@@ -131,6 +195,7 @@ static int q6cvs_probe(struct apr_device *adev)
 
 static const struct of_device_id q6cvs_device_id[]  = {
 	{ .compatible = "qcom,q6cvs" },
+	{ .compatible = "qcom,apq8064-q6cvs", .data = (void *)true },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6cvs_device_id);

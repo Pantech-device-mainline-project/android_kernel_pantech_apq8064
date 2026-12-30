@@ -3,6 +3,7 @@
 // Copyright (c) 2020, Stephan Gerhold
 
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/of.h>
 #include <linux/soc/qcom/apr.h>
@@ -97,12 +98,48 @@ struct vss_ivocproc_cmd_create_full_control_session_v2_cmd {
 	char name[20];
 } __packed;
 
+#define VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION	0x000100C3
+#define VSS_NETWORK_ID_DEFAULT				0x00010037
+
+struct vss_ivocproc_cmd_create_full_control_session_cmd {
+	struct apr_hdr hdr;
+
+	u16 direction;
+	u32 tx_port_id;
+	u32 tx_topology_id;
+	u32 rx_port_id;
+	u32 rx_topology_id;
+	u32 network_id;
+} __packed;
+
+static struct q6voice_session *
+q6cvp_session_create_v1(enum q6voice_path_type path, u16 tx_port, u16 rx_port,
+			u32 tx_topology, u32 rx_topology)
+{
+	struct vss_ivocproc_cmd_create_full_control_session_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION;
+	cmd.direction = VSS_IVOCPROC_DIRECTION_RX_TX;
+	cmd.tx_port_id = tx_port;
+	cmd.tx_topology_id = tx_topology ?: VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS;
+	cmd.rx_port_id = rx_port;
+	cmd.rx_topology_id = rx_topology ?: VSS_IVOCPROC_TOPOLOGY_ID_RX_DEFAULT;
+	cmd.network_id = VSS_NETWORK_ID_DEFAULT;
+
+	return q6voice_session_create(Q6VOICE_SERVICE_CVP, path, &cmd.hdr);
+}
+
 struct q6voice_session *q6cvp_session_create(enum q6voice_path_type path,
 					     u16 tx_port, u16 rx_port,
 					     u32 tx_topology, u32 rx_topology)
 {
 	/* Zeroed: the optional session name stays empty */
 	struct vss_ivocproc_cmd_create_full_control_session_v2_cmd cmd = { };
+
+	if (q6voice_common_is_v1(Q6VOICE_SERVICE_CVP))
+		return q6cvp_session_create_v1(path, tx_port, rx_port,
+					       tx_topology, rx_topology);
 
 	cmd.hdr.pkt_size = sizeof(cmd);
 	cmd.hdr.opcode = VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION_V2;
@@ -129,10 +166,33 @@ struct vss_ivolume_cmd_mute_v2_cmd {
 	u16 ramp_duration_ms;
 } __packed;
 
+#define VSS_IVOCPROC_CMD_SET_MUTE			0x000110EF
+
+struct vss_ivocproc_cmd_set_mute_cmd {
+	struct apr_hdr hdr;
+	u16 direction;
+	u16 mute_flag;
+} __packed;
+
+static int q6cvp_set_tx_mute_v1(struct q6voice_session *cvp, bool mute)
+{
+	struct vss_ivocproc_cmd_set_mute_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_IVOCPROC_CMD_SET_MUTE;
+	cmd.direction = VSS_IVOLUME_DIRECTION_TX;
+	cmd.mute_flag = mute;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+
 /* Mutes or unmutes the microphone of the call */
 int q6cvp_set_tx_mute(struct q6voice_session *cvp, bool mute)
 {
 	struct vss_ivolume_cmd_mute_v2_cmd cmd = { };
+
+	if (cvp->v1)
+		return q6cvp_set_tx_mute_v1(cvp, mute);
 
 	cmd.hdr.pkt_size = sizeof(cmd);
 	cmd.hdr.opcode = VSS_IVOLUME_CMD_MUTE_V2;
@@ -237,6 +297,83 @@ int q6cvp_deregister_cal(struct q6voice_session *cvp, enum q6cvp_cal_type type)
 }
 EXPORT_SYMBOL_GPL(q6cvp_deregister_cal);
 
+#define VSS_IVOCPROC_CMD_REGISTER_CALIBRATION_DATA	0x00011275
+#define VSS_IVOCPROC_CMD_REGISTER_VOLUME_CAL_TABLE	0x00011277
+#define VSS_IVOCPROC_CMD_DEREGISTER_VOLUME_CAL_TABLE	0x00011278
+#define VSS_ICOMMON_CMD_SET_PARAM			0x00011006
+
+struct vss_ivocproc_cmd_register_calibration_data_v1_cmd {
+	struct apr_hdr hdr;
+
+	u32 phys_addr;
+	u32 mem_size;
+} __packed;
+
+/*
+ * Registers the calibration of the vocproc, or its volume table, in memory
+ * the session mapped
+ */
+int q6cvp_register_cal_v1(struct q6voice_session *cvp, enum q6cvp_cal_type type,
+			  dma_addr_t addr, u32 size)
+{
+	struct vss_ivocproc_cmd_register_calibration_data_v1_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = type == Q6CVP_CAL_VOLUME ?
+			 VSS_IVOCPROC_CMD_REGISTER_VOLUME_CAL_TABLE :
+			 VSS_IVOCPROC_CMD_REGISTER_CALIBRATION_DATA;
+	cmd.phys_addr = addr;
+	cmd.mem_size = size;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_register_cal_v1);
+
+int q6cvp_deregister_cal_v1(struct q6voice_session *cvp,
+			    enum q6cvp_cal_type type)
+{
+	struct apr_pkt cmd;
+
+	cmd.hdr.pkt_size = APR_HDR_SIZE;
+	cmd.hdr.opcode = type == Q6CVP_CAL_VOLUME ?
+			 VSS_IVOCPROC_CMD_DEREGISTER_VOLUME_CAL_TABLE :
+			 VSS_IVOCPROC_CMD_DEREGISTER_CALIBRATION_DATA;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_deregister_cal_v1);
+
+struct vss_icommon_cmd_set_param_cmd {
+	struct apr_hdr hdr;
+
+	/* 0 when the parameters follow the command */
+	u32 payload_address;
+	u32 payload_size;
+	u8 payload[];
+} __packed;
+
+/* Sets parameters of the modules of the vocproc, in the message itself */
+int q6cvp_set_params_v1(struct q6voice_session *cvp, const void *params,
+			size_t size)
+{
+	struct vss_icommon_cmd_set_param_cmd *cmd;
+	int ret;
+
+	cmd = kzalloc(sizeof(*cmd) + size, GFP_KERNEL);
+	if (!cmd)
+		return -ENOMEM;
+
+	cmd->hdr.pkt_size = sizeof(*cmd) + size;
+	cmd->hdr.opcode = VSS_ICOMMON_CMD_SET_PARAM;
+	cmd->payload_size = size;
+	memcpy(cmd->payload, params, size);
+
+	ret = q6voice_common_send(cvp, &cmd->hdr);
+	kfree(cmd);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6cvp_set_params_v1);
+
 static int q6cvp_probe(struct apr_device *adev)
 {
 	return q6voice_common_probe(adev, Q6VOICE_SERVICE_CVP);
@@ -244,6 +381,7 @@ static int q6cvp_probe(struct apr_device *adev)
 
 static const struct of_device_id q6cvp_device_id[]  = {
 	{ .compatible = "qcom,q6cvp" },
+	{ .compatible = "qcom,apq8064-q6cvp", .data = (void *)true },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6cvp_device_id);

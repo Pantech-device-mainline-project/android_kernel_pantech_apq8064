@@ -74,6 +74,40 @@ struct q6voice_oob {
 	u32 mem_handle;
 };
 
+/*
+ * The calibration for the first version of the commands, in a file of the
+ * same name. The DSP looks the tables up by the network of the call. The
+ * parameters are those of a processing the vendor added to the DSP, for
+ * narrow and for wide band: they come on top, once the call runs.
+ */
+struct q6voice_cal_v1_hdr {
+	__le32 tx_topology;
+	__le32 rx_topology;
+	struct q6voice_cal_section stream;
+	struct q6voice_cal_section vocproc;
+	struct q6voice_cal_section volume;
+	struct q6voice_cal_section params[2];
+} __packed;
+
+#define Q6VOICE_PARAMS_MAX	SZ_2K
+
+struct q6voice_cal_v1 {
+	struct device *dev;
+	void *buf;
+	dma_addr_t phys;
+	size_t size;
+
+	u32 tx_topology, rx_topology;
+	u32 stream_size, vocproc_size, volume_size;
+	/* The table of the stream has pages of its own, before the others */
+	u32 vocproc_offset;
+	void *params[2];
+	size_t params_size[2];
+
+	bool stream_mapped, stream_registered;
+	bool vocproc_mapped, vocproc_registered, volume_registered;
+};
+
 /* A packet in the memory of the exchange */
 struct q6voice_oob_pkt {
 	__le32 timestamp;
@@ -86,6 +120,7 @@ struct q6voice_path_runtime {
 	struct q6voice_session *sessions[Q6VOICE_SERVICE_COUNT];
 	unsigned int started;
 	struct q6voice_cal *cal;
+	struct q6voice_cal_v1 *cal_v1;
 	struct q6voice_oob oob;
 };
 
@@ -287,8 +322,181 @@ static void q6voice_cal_release(struct q6voice_path_runtime *runtime)
 	runtime->cal = NULL;
 }
 
-static void q6voice_voip_event(struct q6voice_session *cvs, u32 opcode,
-			       void *priv)
+static void q6voice_cal_v1_free(struct q6voice_cal_v1 *cal)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(cal->params); i++)
+		kfree(cal->params[i]);
+	if (cal->buf)
+		dma_free_coherent(cal->dev, cal->size, cal->buf, cal->phys);
+	kfree(cal);
+}
+
+/* As q6voice_cal_load(), for the first version of the commands */
+static struct q6voice_cal_v1 *q6voice_cal_v1_load(struct q6voice *v)
+{
+	unsigned int rx_id = READ_ONCE(v->acdb_id[0]);
+	unsigned int tx_id = READ_ONCE(v->acdb_id[1]);
+	const struct q6voice_cal_v1_hdr *hdr;
+	struct device *dev = v->dev;
+	const struct firmware *fw;
+	struct q6voice_cal_v1 *cal = NULL;
+	char name[32];
+	int i;
+
+	if (!rx_id || !tx_id)
+		return NULL;
+
+	snprintf(name, sizeof(name), "acdb/voice_%u_%u.bin", rx_id, tx_id);
+	if (firmware_request_nowarn(&fw, name, dev)) {
+		dev_info(dev, "No calibration in %s\n", name);
+		return NULL;
+	}
+
+	hdr = (const void *)fw->data;
+	if (fw->size < sizeof(*hdr) ||
+	    !q6voice_cal_section_valid(fw, &hdr->stream, SZ_64K) ||
+	    !q6voice_cal_section_valid(fw, &hdr->vocproc, SZ_64K) ||
+	    !q6voice_cal_section_valid(fw, &hdr->volume, SZ_64K)) {
+		dev_err(dev, "invalid calibration in %s\n", name);
+		goto out;
+	}
+
+	cal = kzalloc(sizeof(*cal), GFP_KERNEL);
+	if (!cal)
+		goto out;
+
+	cal->dev = dev;
+	cal->tx_topology = le32_to_cpu(hdr->tx_topology);
+	cal->rx_topology = le32_to_cpu(hdr->rx_topology);
+	cal->stream_size = le32_to_cpu(hdr->stream.size);
+	cal->vocproc_size = le32_to_cpu(hdr->vocproc.size);
+	cal->volume_size = le32_to_cpu(hdr->volume.size);
+	cal->vocproc_offset = ALIGN(cal->stream_size, Q6VOICE_CAL_PAGE);
+	cal->size = cal->vocproc_offset +
+		    ALIGN(cal->vocproc_size + cal->volume_size, Q6VOICE_CAL_PAGE);
+
+	cal->buf = dma_alloc_coherent(dev, cal->size, &cal->phys, GFP_KERNEL);
+	if (!cal->buf)
+		goto err;
+
+	memcpy(cal->buf, fw->data + le32_to_cpu(hdr->stream.offset),
+	       cal->stream_size);
+	memcpy(cal->buf + cal->vocproc_offset,
+	       fw->data + le32_to_cpu(hdr->vocproc.offset), cal->vocproc_size);
+	memcpy(cal->buf + cal->vocproc_offset + cal->vocproc_size,
+	       fw->data + le32_to_cpu(hdr->volume.offset), cal->volume_size);
+
+	for (i = 0; i < ARRAY_SIZE(cal->params); i++) {
+		if (!q6voice_cal_section_valid(fw, &hdr->params[i],
+					       Q6VOICE_PARAMS_MAX))
+			continue;
+		cal->params_size[i] = le32_to_cpu(hdr->params[i].size);
+		cal->params[i] = kmemdup(fw->data +
+					 le32_to_cpu(hdr->params[i].offset),
+					 cal->params_size[i], GFP_KERNEL);
+		if (!cal->params[i])
+			goto err;
+	}
+
+out:
+	release_firmware(fw);
+	return cal;
+
+err:
+	q6voice_cal_v1_free(cal);
+	release_firmware(fw);
+	return NULL;
+}
+
+static void q6voice_cal_v1_register(struct q6voice_path_runtime *runtime)
+{
+	struct q6voice_session *cvp = runtime->sessions[Q6VOICE_SERVICE_CVP];
+	struct q6voice_session *cvs = runtime->sessions[Q6VOICE_SERVICE_CVS];
+	struct q6voice_cal_v1 *cal = runtime->cal_v1;
+	dma_addr_t vocproc = cal->phys + cal->vocproc_offset;
+
+	if (cvs) {
+		cal->stream_mapped =
+			!q6voice_common_map_v1(cvs, cal->phys,
+					       cal->vocproc_offset);
+		if (cal->stream_mapped)
+			cal->stream_registered =
+				!q6cvs_register_cal_v1(cvs, cal->phys,
+						       cal->stream_size);
+	}
+
+	cal->vocproc_mapped =
+		!q6voice_common_map_v1(cvp, vocproc,
+				       cal->size - cal->vocproc_offset);
+	if (cal->vocproc_mapped) {
+		cal->vocproc_registered =
+			!q6cvp_register_cal_v1(cvp, Q6CVP_CAL_VOCPROC, vocproc,
+					       cal->vocproc_size);
+		cal->volume_registered =
+			!q6cvp_register_cal_v1(cvp, Q6CVP_CAL_VOLUME,
+					       vocproc + cal->vocproc_size,
+					       cal->volume_size);
+	}
+
+	dev_info(cvp->dev,
+		 "topology tx %#x rx %#x, calibration of stream %d vocproc %d volume %d\n",
+		 cal->tx_topology, cal->rx_topology, cal->stream_registered,
+		 cal->vocproc_registered, cal->volume_registered);
+}
+
+/* Lets the DSP go of the calibration, and frees it */
+static void q6voice_cal_v1_release(struct q6voice_path_runtime *runtime)
+{
+	struct q6voice_session *cvp = runtime->sessions[Q6VOICE_SERVICE_CVP];
+	struct q6voice_session *cvs = runtime->sessions[Q6VOICE_SERVICE_CVS];
+	struct q6voice_cal_v1 *cal = runtime->cal_v1;
+
+	if (!cal)
+		return;
+
+	if (cvp && cal->volume_registered)
+		q6cvp_deregister_cal_v1(cvp, Q6CVP_CAL_VOLUME);
+	if (cvp && cal->vocproc_registered)
+		q6cvp_deregister_cal_v1(cvp, Q6CVP_CAL_VOCPROC);
+	if (cvp && cal->vocproc_mapped)
+		q6voice_common_unmap_v1(cvp, cal->phys + cal->vocproc_offset);
+	if (cvs && cal->stream_registered)
+		q6cvs_deregister_cal_v1(cvs);
+	if (cvs && cal->stream_mapped)
+		q6voice_common_unmap_v1(cvs, cal->phys);
+
+	q6voice_cal_v1_free(cal);
+	runtime->cal_v1 = NULL;
+}
+
+/* The DSP hands over and asks for the packets in its messages */
+static void q6voice_voip_event_v1(struct q6voice_session *cvs,
+				  const struct apr_resp_pkt *data, void *priv)
+{
+	struct q6voice_path *p = priv;
+	struct q6voice *v = p->v;
+	u8 pkt[Q6CVS_MAX_PACKET];
+	size_t size;
+
+	switch (data->hdr.opcode) {
+	case VSS_ISTREAM_EVT_SEND_ENC_BUFFER:
+		/* The media type comes first */
+		if (data->payload_size > sizeof(u32))
+			v->voip_ops->capture(v->voip_priv,
+					     data->payload + sizeof(u32),
+					     data->payload_size - sizeof(u32));
+		break;
+	case VSS_ISTREAM_EVT_REQUEST_DEC_BUFFER:
+		size = v->voip_ops->playback(v->voip_priv, pkt, sizeof(pkt));
+		q6cvs_send_packet_v1(cvs, v->voip_media, pkt, size);
+		break;
+	}
+}
+
+static void q6voice_voip_event(struct q6voice_session *cvs,
+			       const struct apr_resp_pkt *data, void *priv)
 {
 	struct q6voice_path *p = priv;
 	struct q6voice *v = p->v;
@@ -297,7 +505,7 @@ static void q6voice_voip_event(struct q6voice_session *cvs, u32 opcode,
 	size_t max = Q6VOICE_OOB_SIZE - sizeof(*pkt);
 	u32 size;
 
-	switch (opcode) {
+	switch (data->hdr.opcode) {
 	case VSS_ISTREAM_EVT_OOB_NOTIFY_ENC_BUFFER_READY:
 		pkt = buf + 2 * Q6VOICE_OOB_SIZE;
 		size = le32_to_cpu(pkt->size);
@@ -343,6 +551,12 @@ static int q6voice_voip_setup(struct q6voice_path *p,
 	if (ret) {
 		dev_err(dev, "failed to attach stream: %d\n", ret);
 		return ret;
+	}
+
+	if (cvs->v1) {
+		cvs->event_priv = p;
+		WRITE_ONCE(cvs->event, q6voice_voip_event_v1);
+		return 0;
 	}
 
 	oob->buf = dma_alloc_coherent(dev, 3 * Q6VOICE_OOB_SIZE, &oob->phys,
@@ -430,22 +644,39 @@ static int q6voice_path_start(struct q6voice_path *p)
 
 	cvp = p->runtime->sessions[Q6VOICE_SERVICE_CVP];
 	if (!cvp) {
-		struct q6voice_cal *cal = q6voice_cal_load(p, mvm);
+		struct q6voice_cal *cal = NULL;
+		struct q6voice_cal_v1 *cal_v1 = NULL;
+		u32 tx_topology = 0, rx_topology = 0;
+
+		if (mvm->v1)
+			cal_v1 = q6voice_cal_v1_load(p->v);
+		else
+			cal = q6voice_cal_load(p, mvm);
+		if (cal) {
+			tx_topology = cal->tx_topology;
+			rx_topology = cal->rx_topology;
+		} else if (cal_v1) {
+			tx_topology = cal_v1->tx_topology;
+			rx_topology = cal_v1->rx_topology;
+		}
 
 		cvp = q6cvp_session_create(p->type,
 					   q6afe_get_port_id(p->tx_port),
 					   q6afe_get_port_id(p->rx_port),
-					   cal ? cal->tx_topology : 0,
-					   cal ? cal->rx_topology : 0);
+					   tx_topology, rx_topology);
 		p->runtime->cal = cal;
+		p->runtime->cal_v1 = cal_v1;
 		if (IS_ERR(cvp)) {
 			q6voice_cal_release(p->runtime);
+			q6voice_cal_v1_release(p->runtime);
 			return PTR_ERR(cvp);
 		}
 		p->runtime->sessions[Q6VOICE_SERVICE_CVP] = cvp;
 
 		if (cal)
 			q6voice_cal_register(cal, cvp);
+		if (cal_v1)
+			q6voice_cal_v1_register(p->runtime);
 	}
 
 	ret = q6cvp_enable(cvp, true);
@@ -476,6 +707,17 @@ static int q6voice_path_start(struct q6voice_path *p)
 	if (ret) {
 		dev_err(dev, "failed to start voice: %d\n", ret);
 		goto start_err;
+	}
+
+	if (p->runtime->cal_v1) {
+		struct q6voice_cal_v1 *cal = p->runtime->cal_v1;
+		int wide = p->type == Q6VOICE_PATH_VOIP &&
+			   p->v->voip_media == VSS_MEDIA_ID_PCM_WB;
+
+		if (cal->params[wide] &&
+		    q6cvp_set_params_v1(cvp, cal->params[wide],
+					cal->params_size[wide]))
+			dev_warn(dev, "failed to set the parameters\n");
 	}
 
 	if (READ_ONCE(p->v->tx_mute) && q6cvp_set_tx_mute(cvp, true))
@@ -553,6 +795,7 @@ static void q6voice_path_stop(struct q6voice_path *p)
 
 	/* The next start creates the vocproc for the devices of then */
 	q6voice_cal_release(p->runtime);
+	q6voice_cal_v1_release(p->runtime);
 	q6voice_session_release(cvp);
 	p->runtime->sessions[Q6VOICE_SERVICE_CVP] = NULL;
 
@@ -566,6 +809,7 @@ static void q6voice_path_destroy(struct q6voice_path *p)
 	enum q6voice_service_type svc;
 
 	q6voice_cal_release(runtime);
+	q6voice_cal_v1_release(runtime);
 	if (p->type == Q6VOICE_PATH_VOIP)
 		q6voice_voip_teardown(p);
 

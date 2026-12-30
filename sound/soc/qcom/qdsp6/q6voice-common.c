@@ -2,6 +2,7 @@
 // Copyright (c) 2020, Stephan Gerhold
 
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/soc/qcom/apr.h>
@@ -14,6 +15,7 @@
 struct q6voice_service {
 	struct apr_device *adev;
 	enum q6voice_service_type type;
+	bool v1;
 
 	/* Protect sessions array */
 	spinlock_t lock;
@@ -39,6 +41,7 @@ int q6voice_common_probe(struct apr_device *adev, enum q6voice_service_type type
 
 	svc->adev = adev;
 	svc->type = type;
+	svc->v1 = !!device_get_match_data(dev);
 	spin_lock_init(&svc->lock);
 
 	dev_set_drvdata(dev, svc);
@@ -125,6 +128,7 @@ q6voice_session_create(enum q6voice_service_type type,
 	s->dev = &svc->adev->dev;
 	s->svc = svc;
 	s->port = path;
+	s->v1 = svc->v1;
 
 	kref_init(&s->refcount);
 	spin_lock_init(&s->lock);
@@ -180,11 +184,12 @@ static void q6voice_session_callback(struct q6voice_session *s,
 	}
 
 	if (data->hdr.opcode != APR_BASIC_RSP_RESULT) {
-		void (*event)(struct q6voice_session *, u32, void *);
+		void (*event)(struct q6voice_session *,
+			      const struct apr_resp_pkt *, void *);
 
 		event = READ_ONCE(s->event);
 		if (event)
-			event(s, data->hdr.opcode, s->event_priv);
+			event(s, data, s->event_priv);
 		return;
 	}
 
@@ -193,7 +198,8 @@ static void q6voice_session_callback(struct q6voice_session *s,
 
 	/* Nothing waits on the answers to the notifications */
 	if (result->opcode == VSS_ISTREAM_EVT_OOB_NOTIFY_ENC_BUFFER_CONSUMED ||
-	    result->opcode == VSS_ISTREAM_EVT_OOB_NOTIFY_DEC_BUFFER_READY) {
+	    result->opcode == VSS_ISTREAM_EVT_OOB_NOTIFY_DEC_BUFFER_READY ||
+	    result->opcode == VSS_ISTREAM_EVT_SEND_DEC_BUFFER) {
 		if (result->status)
 			dev_warn_ratelimited(s->dev, "notification %#x failed: %#x\n",
 					     result->opcode, result->status);
@@ -309,6 +315,64 @@ int q6voice_common_send(struct q6voice_session *s, struct apr_hdr *hdr)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(q6voice_common_send);
+
+struct vss_icommon_cmd_map_memory_cmd {
+	struct apr_hdr hdr;
+
+	u32 phys_addr;
+	u32 mem_size;
+	u16 mem_pool_id;
+} __packed;
+
+/* Shared memory, accessible by bytes and aligned to 4 KiB */
+#define VSS_ICOMMON_MAP_MEMORY_SHMEM8_4K_POOL	3
+
+/* Maps memory for the session @s, which then knows it by its address */
+int q6voice_common_map_v1(struct q6voice_session *s, dma_addr_t addr, u32 size)
+{
+	struct vss_icommon_cmd_map_memory_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_ICOMMON_CMD_MAP_MEMORY;
+	cmd.phys_addr = addr;
+	cmd.mem_size = size;
+	cmd.mem_pool_id = VSS_ICOMMON_MAP_MEMORY_SHMEM8_4K_POOL;
+
+	return q6voice_common_send(s, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6voice_common_map_v1);
+
+struct vss_icommon_cmd_unmap_memory_cmd {
+	struct apr_hdr hdr;
+
+	u32 phys_addr;
+} __packed;
+
+int q6voice_common_unmap_v1(struct q6voice_session *s, dma_addr_t addr)
+{
+	struct vss_icommon_cmd_unmap_memory_cmd cmd;
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_ICOMMON_CMD_UNMAP_MEMORY;
+	cmd.phys_addr = addr;
+
+	return q6voice_common_send(s, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6voice_common_unmap_v1);
+
+/* Tells the version of the commands of a service before it has a session */
+bool q6voice_common_is_v1(enum q6voice_service_type type)
+{
+	unsigned long flags;
+	bool v1;
+
+	spin_lock_irqsave(&q6voice_services_lock, flags);
+	v1 = q6voice_services[type] && q6voice_services[type]->v1;
+	spin_unlock_irqrestore(&q6voice_services_lock, flags);
+
+	return v1;
+}
+EXPORT_SYMBOL_GPL(q6voice_common_is_v1);
 
 MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
 MODULE_DESCRIPTION("Q6Voice common session management");

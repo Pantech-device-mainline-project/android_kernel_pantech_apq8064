@@ -20,4 +20,13 @@ int q6cvs_set_oob_exchange(struct q6voice_session *cvs, u32 mem_handle,
 			   dma_addr_t enc, dma_addr_t dec, u32 size);
 int q6cvs_notify(struct q6voice_session *cvs, u32 opcode);
 
+/* 20 ms of wide band PCM */
+#define Q6CVS_MAX_PACKET		640
+
+int q6cvs_send_packet_v1(struct q6voice_session *cvs, u32 media_type,
+			 const void *data, size_t size);
+int q6cvs_register_cal_v1(struct q6voice_session *cvs, dma_addr_t addr,
+			  u32 size);
+int q6cvs_deregister_cal_v1(struct q6voice_session *cvs);
+
 #endif /*_Q6_CVS_H */

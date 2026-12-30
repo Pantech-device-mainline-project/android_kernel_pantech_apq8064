@@ -203,14 +203,18 @@ int q6mvm_set_network(struct q6voice_session *mvm, u32 media_type,
 	struct vss_icommon_cmd_set_voice_timing_cmd timing;
 	int ret;
 
-	ret = q6mvm_send_u32(mvm, VSS_IMVM_CMD_SET_CAL_NETWORK,
-			     VSS_ICOMMON_CAL_NETWORK_ID_NONE);
-	if (ret)
-		return ret;
+	/* The first version picks the calibration by the network alone */
+	if (!mvm->v1) {
+		ret = q6mvm_send_u32(mvm, VSS_IMVM_CMD_SET_CAL_NETWORK,
+				     VSS_ICOMMON_CAL_NETWORK_ID_NONE);
+		if (ret)
+			return ret;
 
-	ret = q6mvm_send_u32(mvm, VSS_IMVM_CMD_SET_CAL_MEDIA_TYPE, media_type);
-	if (ret)
-		return ret;
+		ret = q6mvm_send_u32(mvm, VSS_IMVM_CMD_SET_CAL_MEDIA_TYPE,
+				     media_type);
+		if (ret)
+			return ret;
+	}
 
 	ret = q6mvm_send_u32(mvm, VSS_ICOMMON_CMD_SET_NETWORK, network_id);
 	if (ret)
@@ -314,6 +318,7 @@ static void q6mvm_remove(struct apr_device *adev)
 
 static const struct of_device_id q6mvm_device_id[]  = {
 	{ .compatible = "qcom,q6mvm" },
+	{ .compatible = "qcom,apq8064-q6mvm", .data = (void *)true },
 	{},
 };
 MODULE_DEVICE_TABLE(of, q6mvm_device_id);
