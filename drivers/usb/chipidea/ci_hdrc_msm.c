@@ -108,6 +108,14 @@ static void ci_hdrc_msm_core_off_work(struct work_struct *work)
 {
 	struct ci_hdrc_msm *ci = container_of(to_delayed_work(work),
 					      struct ci_hdrc_msm, core_off_work);
+	struct ci_hdrc *hdrc = platform_get_drvdata(ci->ci);
+
+	/* The end of a host waits for the drivers of its devices */
+	if (hdrc->role != CI_ROLE_GADGET) {
+		schedule_delayed_work(&ci->core_off_work,
+				      msecs_to_jiffies(CI_HDRC_MSM_CORE_OFF_MS));
+		return;
+	}
 
 	ci_hdrc_msm_set_core(ci, false);
 }
@@ -176,12 +184,11 @@ static int ci_hdrc_msm_notify_event(struct ci_hdrc *ci, unsigned event)
 		phy_exit(ci->phy);
 		icc_set_bw(msm_ci->icc_path, 0, 0);
 		/*
-		 * A gadget without a cable: the core clock would keep the
-		 * voltage of the digital core up.
+		 * A gadget without a cable, or about to be one after a host:
+		 * the core clock would keep the voltage of the digital core up.
 		 */
-		if (ci->role == CI_ROLE_GADGET)
-			schedule_delayed_work(&msm_ci->core_off_work,
-				msecs_to_jiffies(CI_HDRC_MSM_CORE_OFF_MS));
+		schedule_delayed_work(&msm_ci->core_off_work,
+				      msecs_to_jiffies(CI_HDRC_MSM_CORE_OFF_MS));
 		break;
 	default:
 		dev_dbg(dev, "unknown ci_hdrc event\n");
@@ -364,9 +371,9 @@ static void ci_hdrc_msm_remove(struct platform_device *pdev)
 	struct ci_hdrc_msm *ci = platform_get_drvdata(pdev);
 
 	pm_runtime_disable(&pdev->dev);
+	disable_delayed_work_sync(&ci->core_off_work);
 	ci_hdrc_remove_device(ci->ci);
 	clk_disable_unprepare(ci->iface_clk);
-	cancel_delayed_work_sync(&ci->core_off_work);
 	ci_hdrc_msm_set_core(ci, false);
 	clk_disable_unprepare(ci->bus_clk);
 }

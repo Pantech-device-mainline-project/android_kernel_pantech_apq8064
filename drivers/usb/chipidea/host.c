@@ -88,6 +88,13 @@ static int ehci_ci_reset(struct usb_hcd *hcd)
 	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
 	int ret;
 
+	if (ci->platdata->notify_event) {
+		ret = ci->platdata->notify_event(ci,
+				CI_HDRC_CONTROLLER_PRE_RESET_EVENT);
+		if (ret)
+			return ret;
+	}
+
 	ret = ehci_setup(hcd);
 	if (ret)
 		return ret;
