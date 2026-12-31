@@ -381,7 +381,8 @@ static int smb347_update_ps_status(struct smb347_charger *smb)
 	 */
 	if (smb->use_mains)
 		dc = !(val & IRQSTAT_E_DCIN_UV_STAT);
-	if (smb->use_usb)
+	/* With VBUS on, the voltage at the input is the one of the charger */
+	if (smb->use_usb && !smb->usb_vbus_enabled)
 		usb = !(val & IRQSTAT_E_USBIN_UV_STAT);
 
 	ret = smb->mains_online != dc || smb->usb_online != usb;
