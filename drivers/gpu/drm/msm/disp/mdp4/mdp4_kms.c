@@ -59,6 +59,9 @@ static int mdp4_hw_init(struct msm_kms *kms)
 
 	pm_runtime_get_sync(dev->dev);
 
+	/* The runtime PM does not turn the clocks on, the writes would be lost */
+	mdp4_enable(mdp4_kms);
+
 	if (mdp4_kms->dsi_cmd_mode)
 		mdp4_sw_reset(mdp4_kms);
 
@@ -107,6 +110,7 @@ static int mdp4_hw_init(struct msm_kms *kms)
 	if (mdp4_kms->rev > 1)
 		mdp4_write(mdp4_kms, REG_MDP4_RESET_STATUS, 1);
 
+	mdp4_disable(mdp4_kms);
 	pm_runtime_put_sync(dev->dev);
 
 	return 0;
