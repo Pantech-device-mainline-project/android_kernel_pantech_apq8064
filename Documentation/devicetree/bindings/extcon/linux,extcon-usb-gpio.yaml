@@ -22,6 +22,8 @@ properties:
   vbus-gpios:
     description: gpio for USB VBUS pin.
 
+  wakeup-source: true
+
 required:
   - compatible
 
