@@ -411,10 +411,21 @@ static s32 ce1502_iso_stops(u32 iso)
 	return ce1502_stops(iso * 8, 25);
 }
 
-/* This ends the manual exposure and the manual white balance as well */
+static int ce1502_switch_lamp(struct ce1502 *ce, bool on)
+{
+	int ret = ce1502_cmd(ce, CE1502_CMD_FLASH_LEVEL, CE1502_FLASH_LAMP, 0x01,
+			     CE1502_LEVEL_LAMP, 0x00);
+
+	return ret ?: ce1502_cmd(ce, CE1502_CMD_LAMP, 0x00, on);
+}
+
+/* This ends the manual exposure, the manual white balance and the lamp as well */
 static int ce1502_set_lock(struct ce1502 *ce)
 {
 	int ret = ce1502_cmd(ce, CE1502_CMD_LOCK, ce->lock);
+
+	if (!ret && ce->lamp)
+		ret = ce1502_switch_lamp(ce, true);
 
 	if (!ret && ce->exposure_is_manual)
 		ret = ce1502_write(ce, ce->manual_exposure, sizeof(ce->manual_exposure));
@@ -659,10 +670,7 @@ static int ce1502_set_lamp(struct ce1502 *ce, bool on)
 	}
 
 	gpiod_set_value_cansleep(ce->flash, on);
-	ret = ce1502_cmd(ce, CE1502_CMD_FLASH_LEVEL, CE1502_FLASH_LAMP, 0x01,
-			 CE1502_LEVEL_LAMP, 0x00);
-	if (!ret)
-		ret = ce1502_cmd(ce, CE1502_CMD_LAMP, 0x00, on);
+	ret = ce1502_switch_lamp(ce, on);
 
 	if (!on || ret) {
 		gpiod_set_value_cansleep(ce->flash, 0);
