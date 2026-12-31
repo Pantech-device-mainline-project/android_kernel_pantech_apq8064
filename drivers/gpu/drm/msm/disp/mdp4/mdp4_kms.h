@@ -181,6 +181,8 @@ static inline uint32_t mdp4_pipe_caps(enum mdp4_pipe pipe)
 }
 
 enum mdp4_pipe mdp4_plane_pipe(struct drm_plane *plane);
+void mdp4_qseed_init(struct mdp4_kms *mdp4_kms, enum mdp4_pipe pipe);
+
 struct drm_plane *mdp4_plane_init(struct drm_device *dev,
 		enum mdp4_pipe pipe_id, bool private_plane);
 

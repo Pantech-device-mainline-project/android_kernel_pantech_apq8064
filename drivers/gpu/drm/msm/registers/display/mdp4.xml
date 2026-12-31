@@ -391,6 +391,17 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 				<reg32 offset="0" name="VAL"/>
 			</array>
 		</array>
+
+		<!-- the filter of the scaler, on the VG pipes: -->
+		<array offset="0x8100" name="QSEED_TABLE0" length="4" stride="4">
+			<reg32 offset="0" name="VAL"/>
+		</array>
+		<array offset="0x8200" name="QSEED_TABLE1" length="2" stride="4">
+			<reg32 offset="0" name="VAL"/>
+		</array>
+		<array offset="0x9000" name="QSEED_TABLE2" length="2048" stride="4">
+			<reg32 offset="0" name="VAL"/>
+		</array>
 	</array>
 
 	<!--

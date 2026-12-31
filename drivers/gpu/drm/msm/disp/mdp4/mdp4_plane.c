@@ -286,9 +286,7 @@ static int mdp4_plane_mode_set(struct drm_plane *plane,
 		op_mode |= MDP4_PIPE_OP_MODE_SCALEX_EN;
 
 		if (MSM_FORMAT_IS_YUV(format)) {
-			if (crtc_w > src_w)
-				sel_unit = SCALE_PIXEL_RPT;
-			else if (crtc_w <= (src_w / 4))
+			if (crtc_w <= (src_w / 4))
 				sel_unit = SCALE_MN_PHASE;
 
 			op_mode |= MDP4_PIPE_OP_MODE_SCALEX_UNIT_SEL(sel_unit);
@@ -308,9 +306,7 @@ static int mdp4_plane_mode_set(struct drm_plane *plane,
 
 		if (MSM_FORMAT_IS_YUV(format)) {
 
-			if (crtc_h > src_h)
-				sel_unit = SCALE_PIXEL_RPT;
-			else if (crtc_h <= (src_h / 4))
+			if (crtc_h <= (src_h / 4))
 				sel_unit = SCALE_MN_PHASE;
 
 			op_mode |= MDP4_PIPE_OP_MODE_SCALEY_UNIT_SEL(sel_unit);
