@@ -70,6 +70,7 @@
 #define CE1502_CMD_SHOT_SEND		0x64
 #define CE1502_CMD_SHOT_COUNT		0x71
 #define CE1502_CMD_SHOT_FORMAT		0x73
+#define CE1502_SIZE_STILL			0x31	/* 4160x3120 */
 #define CE1502_SHOT_YUV				0x00
 #define CE1502_SHOT_RAW10			0x02
 #define CE1502_CMD_SHOT			0x74
@@ -82,6 +83,7 @@
 #define CE1502_EVENTS_SENT			BIT(2)
 #define CE1502_EVENTS_SEND_ERROR		BIT(7)
 #define CE1502_CMD_SERIES		0x7d
+#define CE1502_SERIES_STOP			0x00
 #define CE1502_SERIES_START			0x03
 #define CE1502_STATUS_SERIES			0x19
 #define CE1502_CMD_SERIES_SETUP		0xb9
@@ -281,9 +283,11 @@ struct ce1502 {
 	struct ce1502_state still_state;	/* Of the last picture */
 	const struct ce1502_mode *still;
 	bool still_stop;
-	/* The next raw pictures are a burst, and they are one already */
+	/* The next pictures are a burst */
 	bool burst;
+	/* Raw ones are taken without the processor, the others are sent by it */
 	bool bursting;
+	bool series;
 };
 
 #define to_ce1502(_sd) container_of(_sd, struct ce1502, sd)
@@ -712,9 +716,7 @@ static int ce1502_s_ctrl(struct v4l2_ctrl *ctrl)
 		return -EBUSY;
 
 	switch (ctrl->id) {
-	case V4L2_CID_CE1502_RAW_BURST:
-		if (ctrl->val && ce->lamp)
-			return -EBUSY;
+	case V4L2_CID_CE1502_BURST:
 		ce->burst = ctrl->val;
 		return 0;
 	case V4L2_CID_BRIGHTNESS:
@@ -734,7 +736,7 @@ static int ce1502_s_ctrl(struct v4l2_ctrl *ctrl)
 		return ce->starting ? 0 : ce1502_lens_move(ce, ctrl->val);
 	case V4L2_CID_AUTO_FOCUS_START:
 		/* The preview does not last long enough for that */
-		return ce->still ? -EBUSY : ce1502_focus(ce);
+		return ce->still && !ce->series ? -EBUSY : ce1502_focus(ce);
 	case V4L2_CID_AUTO_FOCUS_STOP:
 		return ce1502_lens_stop(ce);
 	case V4L2_CID_AUTO_FOCUS_RANGE:
@@ -762,7 +764,7 @@ static int ce1502_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 	}
 
 	if (ctrl->id != V4L2_CID_AUTO_FOCUS_STATUS) {
-		if (ce->still) {
+		if (ce->still && !READ_ONCE(ce->series)) {
 			guard(spinlock)(&ce->still_state_lock);
 			state = ce->still_state;
 		} else {
@@ -790,7 +792,7 @@ static int ce1502_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 	}
 
 	/* There is no focusing in between still pictures */
-	if (ce->still) {
+	if (ce->still && !READ_ONCE(ce->series)) {
 		ctrl->val = V4L2_AUTO_FOCUS_STATUS_IDLE;
 		return 0;
 	}
@@ -845,10 +847,10 @@ static const struct v4l2_ctrl_config ce1502_focus_area = {
 	.flags = V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
 };
 
-static const struct v4l2_ctrl_config ce1502_raw_burst = {
+static const struct v4l2_ctrl_config ce1502_burst_ctrl = {
 	.ops = &ce1502_ctrl_ops,
-	.id = V4L2_CID_CE1502_RAW_BURST,
-	.name = "Raw Burst",
+	.id = V4L2_CID_CE1502_BURST,
+	.name = "Burst",
 	.type = V4L2_CTRL_TYPE_BOOLEAN,
 	.max = 1,
 	.step = 1,
@@ -915,7 +917,7 @@ static int ce1502_init_ctrls(struct ce1502 *ce)
 		v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FLASH_STROBE, 0, 0, 0, 0);
 	}
 	ce->af_area = v4l2_ctrl_new_custom(hdl, &ce1502_focus_area, NULL);
-	v4l2_ctrl_new_custom(hdl, &ce1502_raw_burst, NULL);
+	v4l2_ctrl_new_custom(hdl, &ce1502_burst_ctrl, NULL);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_START, 0, 0, 0, 0);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_STOP, 0, 0, 0, 0);
 	ctrl = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_AUTO_FOCUS_STATUS, 0,
@@ -1076,7 +1078,7 @@ static int ce1502_take_still(struct ce1502 *ce)
 	if (!ret)
 		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_COUNT, 0, 0);
 	if (!ret)
-		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_FORMAT, 0x31, 0x05, 0x00,
+		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_FORMAT, CE1502_SIZE_STILL, 0x05, 0x00,
 				 mode->shot);
 	if (!ret)
 		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_IMAGE, 0, 0);
@@ -1186,18 +1188,17 @@ static unsigned int ce1502_frame_ms(const struct ce1502_state *state)
 
 /*
  * The firmware has a mode that takes finished pictures all the time and sends
- * them from its memory. Here the raw ones go there instead. The processor does
- * not get any then, so the exposure has to be right before that.
+ * them from its memory. How the sensor is read is what limits it to 9.4 of them
+ * in a second. There is a faster way, but not for all of the pixels.
  */
-static int ce1502_start_burst(struct ce1502 *ce)
+static int ce1502_start_series(struct ce1502 *ce, u8 size)
 {
-	struct ce1502_state state;
 	int ret;
 
 	/* The preview is on after the start, but not after a still picture */
 	ret = ce1502_stop(ce);
 	if (!ret)
-		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_FORMAT, 0x1c, 0x05, 0x00, CE1502_SHOT_YUV);
+		ret = ce1502_cmd(ce, CE1502_CMD_SHOT_FORMAT, size, 0x05, 0x00, CE1502_SHOT_YUV);
 	if (!ret)
 		ret = ce1502_cmd(ce, CE1502_CMD_SERIES_SETUP, 0xff);
 	if (!ret)
@@ -1206,8 +1207,32 @@ static int ce1502_start_burst(struct ce1502 *ce)
 		ret = ce1502_cmd(ce, CE1502_CMD_SERIES, CE1502_SERIES_START);
 	if (!ret)
 		ret = ce1502_wait(ce, CE1502_CMD_STATUS, 0xff, CE1502_STATUS_SERIES, 1000);
+
+	return ret ?: ce1502_set_lock(ce);
+}
+
+static int ce1502_stop_series(struct ce1502 *ce)
+{
+	int ret;
+
+	/* It does not end while it focuses */
+	ret = ce1502_lens_stop(ce);
 	if (!ret)
-		ret = ce1502_set_lock(ce);
+		ret = ce1502_cmd(ce, CE1502_CMD_SERIES, CE1502_SERIES_STOP);
+
+	return ret ?: ce1502_wait(ce, CE1502_CMD_STATUS, 0xff, CE1502_STATUS_IDLE, 1000);
+}
+
+/*
+ * Here the raw ones go to the memory instead. The processor does not get any
+ * then, so the exposure has to be right before that.
+ */
+static int ce1502_start_burst(struct ce1502 *ce)
+{
+	struct ce1502_state state;
+	int ret;
+
+	ret = ce1502_start_series(ce, 0x1c);
 	if (ret)
 		return ret;
 
@@ -1266,10 +1291,22 @@ static void ce1502_still_work(struct work_struct *work)
 	int ret;
 
 	while (!READ_ONCE(ce->still_stop)) {
-		if (ce->still == &ce1502_raw_mode && READ_ONCE(ce->burst)) {
+		/* A raw one takes the power away in the end, and the lamp with it */
+		if (ce->still == &ce1502_raw_mode && READ_ONCE(ce->burst) && !READ_ONCE(ce->lamp)) {
 			ret = ce1502_burst(ce);
 			if (ret)
 				dev_err(&ce->client->dev, "no raw pictures: %d\n", ret);
+			return;
+		}
+
+		/* The chip does the rest, and the controls work as in the preview */
+		if (ce->still != &ce1502_raw_mode && READ_ONCE(ce->burst)) {
+			guard(mutex)(&ce->still_lock);
+			/* The stop ends it, also if it did not start all the way */
+			WRITE_ONCE(ce->series, true);
+			ret = ce1502_start_series(ce, CE1502_SIZE_STILL);
+			if (ret)
+				dev_err(&ce->client->dev, "no series of pictures: %d\n", ret);
 			return;
 		}
 
@@ -1355,6 +1392,9 @@ static int ce1502_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 		return 0;
 	}
 
+	if (ce->series)
+		ce1502_stop_series(ce);
+	ce->series = false;
 	ce1502_stop(ce);
 	pm_runtime_mark_last_busy(&ce->client->dev);
 	pm_runtime_put_autosuspend(&ce->client->dev);
