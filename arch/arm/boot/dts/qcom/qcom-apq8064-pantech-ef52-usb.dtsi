@@ -5,14 +5,34 @@
  * Copyright (c) 2026, hiru <rlawoehd187@naver.com>
  */
 
+/ {
+	/* An adapter for USB devices ties the ID pin of the port to ground */
+	usb_id: usb-id {
+		compatible = "linux,extcon-usb-gpio";
+		id-gpios = <&pm8921_gpio 25 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&usb_id_default>;
+		pinctrl-names = "default";
+		wakeup-source;
+	};
+};
+
 &usb1 {
 	clocks = <&gcc USB_HS1_XCVR_CLK>,
 		 <&gcc USB_HS1_H_CLK>,
 		 <&rpmcc RPM_DAYTONA_FABRIC_A_CLK>;
 	clock-names = "core", "iface", "bus";
 
-	dr_mode = "peripheral";
-	extcon = <&charger>;
+	dr_mode = "otg";
+	extcon = <&charger>, <&usb_id>;
+	vbus-supply = <&usb_otg_vbus>;
+	hnp-disable;
+	srp-disable;
+	adp-disable;
+
+	/* The switch between the ID pin and the USB PHY */
+	pinctrl-0 = <&usb_phy_id_on>;
+	pinctrl-1 = <&usb_phy_id_off>;
+	pinctrl-names = "default", "host";
 
 	status = "okay";
 };
@@ -22,4 +42,44 @@
 	v3p3-supply = <&pm8921_l3>;
 	v1p8-supply = <&pm8921_l4>;
 	qcom,init-seq = /bits/ 8 <0x1 0x3f>, <0x2 0x33>, <0x3 0x33>;
+};
+
+&pm8921_gpio {
+	usb_id_default: usb-id-default-state {
+		id-pins {
+			pins = "gpio25";
+			function = "normal";
+			input-enable;
+			bias-disable;
+			power-source = <PM8921_GPIO_S4>;
+		};
+
+		/* The switch between the ID pin and GPIO 25 */
+		switch-pins {
+			pins = "gpio44";
+			function = "normal";
+			output-high;
+			bias-disable;
+			qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+			power-source = <PM8921_GPIO_S4>;
+		};
+	};
+
+	usb_phy_id_on: usb-phy-id-on-state {
+		pins = "gpio36";
+		function = "normal";
+		output-high;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
+
+	usb_phy_id_off: usb-phy-id-off-state {
+		pins = "gpio36";
+		function = "normal";
+		output-low;
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		power-source = <PM8921_GPIO_S4>;
+	};
 };
