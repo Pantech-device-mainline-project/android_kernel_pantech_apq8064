@@ -12,6 +12,8 @@
 #define SLIM_MAX_TX_PORTS 16
 #define SLIM_MAX_RX_PORTS 16
 #define WCD9335_DEFAULT_MCLK_RATE	9600000
+/* Channel an external modem puts the record of its calls on */
+#define MODEM_RECORD_CH		148
 
 struct apq8096_card_data {
 	/* Channel of the first SLIMbus RX port of the codec */
@@ -79,6 +81,10 @@ static int apq8096_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 		channels->min = channels->max = 1;
 		return 0;
 	}
+	case SLIMBUS_4_TX:
+		rate->min = rate->max = 48000;
+		channels->min = channels->max = 1;
+		return 0;
 	default:
 		break;
 	}
@@ -98,6 +104,12 @@ static int msm_snd_hw_params(struct snd_pcm_substream *substream,
 	u32 rx_ch[SLIM_MAX_RX_PORTS], tx_ch[SLIM_MAX_TX_PORTS];
 	u32 rx_ch_cnt = 0, tx_ch_cnt = 0;
 	int ret = 0;
+
+	/* From the modem, not the codec */
+	if (cpu_dai->id == SLIMBUS_4_TX) {
+		tx_ch[0] = MODEM_RECORD_CH;
+		return snd_soc_dai_set_channel_map(cpu_dai, 1, tx_ch, 0, NULL);
+	}
 
 	ret = snd_soc_dai_get_channel_map(codec_dai,
 				&tx_ch_cnt, tx_ch, &rx_ch_cnt, rx_ch);
