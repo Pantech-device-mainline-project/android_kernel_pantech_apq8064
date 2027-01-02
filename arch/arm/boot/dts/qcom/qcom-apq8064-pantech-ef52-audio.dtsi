@@ -29,7 +29,7 @@
 	};
 
 	sound {
-		compatible = "qcom,apq8096-sndcard";
+		compatible = "qcom,apq8064-sndcard";
 		model = "EF52";
 		aux-devs = <&yda165>;
 		audio-routing = "LINE1", "HEADPHONE",
@@ -72,6 +72,19 @@
 
 			cpu {
 				sound-dai = <&q6voicedai VOIP_PCM>;
+			};
+		};
+
+		/* The circuit switched calls: the modem is on the SLIMbus itself */
+		modem-dai-link {
+			link-name = "Modem Voice";
+
+			cpu {
+				sound-dai = <&modem_voice 0>;
+			};
+
+			codec {
+				sound-dai = <&wcd9310 2>, <&wcd9310 3>;
 			};
 		};
 
@@ -147,6 +160,11 @@
 	/* The PCM link to the WCNSS has no codec: the generic 8/16 kHz mono end */
 	bt_sco_codec: bt-sco-codec {
 		compatible = "linux,bt-sco";
+		#sound-dai-cells = <1>;
+	};
+
+	modem_voice: modem-voice {
+		compatible = "qcom,slim-modem-voice";
 		#sound-dai-cells = <1>;
 	};
 
