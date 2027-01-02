@@ -2,6 +2,7 @@
 // Copyright (c) 2012-2017, The Linux Foundation. All rights reserved.
 // Copyright (c) 2020, Stephan Gerhold
 
+#include <linux/devm-helpers.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <sound/soc.h>
@@ -19,6 +20,10 @@ struct q6voice_voip {
 	bool running[2];
 	/* Bytes the DSP took or gave, in the buffer */
 	size_t pos[2];
+	/* Keeps a direction going while the DSP does not run the call */
+	struct delayed_work idle_work;
+	/* When the last packet was due, in jiffies */
+	unsigned long last[2];
 };
 
 struct q6voice_dai {
@@ -269,9 +274,15 @@ static bool q6voice_is_voip(struct snd_pcm_substream *substream)
 	return snd_soc_rtd_to_cpu(rtd, 0)->driver->id == VOIP_PCM;
 }
 
-static void q6voice_voip_capture(void *priv, const void *data, size_t size)
+/* The DSP sends no packet for that long: it does not run the call */
+#define Q6VOICE_VOIP_IDLE	msecs_to_jiffies(200)
+#define Q6VOICE_VOIP_PERIOD	msecs_to_jiffies(20)
+
+/* Takes a packet of the microphone, of silence without data */
+static void q6voice_voip_capture_packet(struct q6voice_voip *voip,
+					const void *data, size_t size,
+					unsigned long when)
 {
-	struct q6voice_voip *voip = priv;
 	struct snd_pcm_substream *substream;
 	struct snd_pcm_runtime *runtime;
 	unsigned long flags;
@@ -287,19 +298,34 @@ static void q6voice_voip_capture(void *priv, const void *data, size_t size)
 	runtime = substream->runtime;
 	bytes = snd_pcm_lib_buffer_bytes(substream);
 	pos = voip->pos[SNDRV_PCM_STREAM_CAPTURE];
+	if (!data)
+		size = Q6VOICE_VOIP_PACKET(runtime);
 	size = min(size, bytes);
 	n = min(size, bytes - pos);
-	memcpy(runtime->dma_area + pos, data, n);
-	memcpy(runtime->dma_area, data + n, size - n);
+	if (data) {
+		memcpy(runtime->dma_area + pos, data, n);
+		memcpy(runtime->dma_area, data + n, size - n);
+	} else {
+		memset(runtime->dma_area + pos, 0, n);
+		memset(runtime->dma_area, 0, size - n);
+	}
 	WRITE_ONCE(voip->pos[SNDRV_PCM_STREAM_CAPTURE], (pos + size) % bytes);
+	voip->last[SNDRV_PCM_STREAM_CAPTURE] = when;
 	spin_unlock_irqrestore(&voip->lock, flags);
 
 	snd_pcm_period_elapsed(substream);
 }
 
-static size_t q6voice_voip_playback(void *priv, void *data, size_t max)
+static void q6voice_voip_capture(void *priv, const void *data, size_t size)
 {
-	struct q6voice_voip *voip = priv;
+	q6voice_voip_capture_packet(priv, data, size, jiffies);
+}
+
+/* Gives a packet to play, drops it without data */
+static size_t q6voice_voip_playback_packet(struct q6voice_voip *voip,
+					   void *data, size_t max,
+					   unsigned long when)
+{
 	struct snd_pcm_substream *substream;
 	struct snd_pcm_runtime *runtime;
 	unsigned long flags;
@@ -315,6 +341,7 @@ static size_t q6voice_voip_playback(void *priv, void *data, size_t max)
 
 	runtime = substream->runtime;
 	size = Q6VOICE_VOIP_PACKET(runtime);
+	voip->last[SNDRV_PCM_STREAM_PLAYBACK] = when;
 	/* Without a packet of the app, the DSP plays its own silence */
 	if (frames_to_bytes(runtime, snd_pcm_playback_hw_avail(runtime)) < size) {
 		spin_unlock_irqrestore(&voip->lock, flags);
@@ -324,13 +351,71 @@ static size_t q6voice_voip_playback(void *priv, void *data, size_t max)
 	bytes = snd_pcm_lib_buffer_bytes(substream);
 	pos = voip->pos[SNDRV_PCM_STREAM_PLAYBACK];
 	n = min(size, bytes - pos);
-	memcpy(data, runtime->dma_area + pos, n);
-	memcpy(data + n, runtime->dma_area, size - n);
+	if (data) {
+		memcpy(data, runtime->dma_area + pos, n);
+		memcpy(data + n, runtime->dma_area, size - n);
+	}
 	WRITE_ONCE(voip->pos[SNDRV_PCM_STREAM_PLAYBACK], (pos + size) % bytes);
 	spin_unlock_irqrestore(&voip->lock, flags);
 
 	snd_pcm_period_elapsed(substream);
 	return size;
+}
+
+static size_t q6voice_voip_playback(void *priv, void *data, size_t max)
+{
+	return q6voice_voip_playback_packet(priv, data, max, jiffies);
+}
+
+/*
+ * The DSP only runs a call with both directions. Without the other one, or
+ * while it changes devices, no packet moves, and the app would block in the
+ * PCM until it times out, again and again: a call that closed its microphone
+ * first held up the next one for seconds that way. Play to nowhere and
+ * record silence meanwhile.
+ */
+static void q6voice_voip_idle_work(struct work_struct *work)
+{
+	struct q6voice_voip *voip = container_of(to_delayed_work(work),
+						 struct q6voice_voip, idle_work);
+	unsigned long delay = Q6VOICE_VOIP_IDLE;
+	bool again = false;
+	int stream;
+
+	for (stream = 0; stream < 2; stream++) {
+		unsigned long now = jiffies, last, flags;
+		bool running;
+
+		spin_lock_irqsave(&voip->lock, flags);
+		running = voip->substream[stream] &&
+			  READ_ONCE(voip->running[stream]);
+		last = voip->last[stream];
+		spin_unlock_irqrestore(&voip->lock, flags);
+		if (!running)
+			continue;
+
+		again = true;
+		if (time_before(now, last + Q6VOICE_VOIP_IDLE)) {
+			delay = min(delay, last + Q6VOICE_VOIP_IDLE - now);
+			continue;
+		}
+
+		/* Stay that far behind, to notice the DSP when it is back */
+		last += Q6VOICE_VOIP_PERIOD;
+		if (time_after(now, last + 2 * Q6VOICE_VOIP_IDLE))
+			last = now - Q6VOICE_VOIP_IDLE;
+		if (stream == SNDRV_PCM_STREAM_CAPTURE)
+			q6voice_voip_capture_packet(voip, NULL, 0, last);
+		else
+			q6voice_voip_playback_packet(voip, NULL,
+						     Q6VOICE_VOIP_PACKET_MAX,
+						     last);
+		delay = time_after(last + Q6VOICE_VOIP_IDLE, now) ?
+			min(delay, last + Q6VOICE_VOIP_IDLE - now) : 0;
+	}
+
+	if (again)
+		queue_delayed_work(system_highpri_wq, &voip->idle_work, delay);
 }
 
 static const struct q6voice_voip_ops q6voice_voip_ops = {
@@ -409,7 +494,10 @@ static int q6voice_dai_trigger(struct snd_soc_component *component,
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
+		voip->last[substream->stream] = jiffies;
 		WRITE_ONCE(voip->running[substream->stream], true);
+		mod_delayed_work(system_highpri_wq, &voip->idle_work,
+				 Q6VOICE_VOIP_IDLE);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
@@ -420,6 +508,21 @@ static int q6voice_dai_trigger(struct snd_soc_component *component,
 		return -EINVAL;
 	}
 
+	return 0;
+}
+
+static int q6voice_dai_sync_stop(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+	struct q6voice_voip *voip = q6voice_component_voip(component);
+
+	if (!q6voice_is_voip(substream))
+		return 0;
+
+	/* The other direction may still run */
+	cancel_delayed_work_sync(&voip->idle_work);
+	if (READ_ONCE(voip->running[!substream->stream]))
+		queue_delayed_work(system_highpri_wq, &voip->idle_work, 0);
 	return 0;
 }
 
@@ -874,6 +977,7 @@ static const struct snd_soc_component_driver q6voice_dai_component = {
 	.close = q6voice_dai_close,
 	.prepare = q6voice_dai_prepare,
 	.trigger = q6voice_dai_trigger,
+	.sync_stop = q6voice_dai_sync_stop,
 	.pointer = q6voice_dai_pointer,
 	.pcm_new = q6voice_dai_pcm_new,
 	.of_xlate_dai_name = q6voice_dai_of_xlate_dai_name,
@@ -896,11 +1000,16 @@ static int q6voice_dai_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct q6voice_dai *d;
+	int ret;
 
 	d = devm_kzalloc(dev, sizeof(*d), GFP_KERNEL);
 	if (!d)
 		return -ENOMEM;
 	spin_lock_init(&d->voip.lock);
+	ret = devm_delayed_work_autocancel(dev, &d->voip.idle_work,
+					   q6voice_voip_idle_work);
+	if (ret)
+		return ret;
 
 	d->v = q6voice_create(dev);
 	if (IS_ERR(d->v))
