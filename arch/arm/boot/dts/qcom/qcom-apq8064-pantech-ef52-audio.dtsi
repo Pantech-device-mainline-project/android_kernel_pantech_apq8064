@@ -155,6 +155,44 @@
 				sound-dai = <&bt_sco_codec 1>;
 			};
 		};
+
+		/* The ports the ADSP records the calls to, one for each side */
+		record-rx-dai-link {
+			link-name = "Voice Downlink Capture";
+
+			cpu {
+				sound-dai = <&q6afedai INCALL_RECORD_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		record-tx-dai-link {
+			link-name = "Voice Uplink Capture";
+
+			cpu {
+				sound-dai = <&q6afedai INCALL_RECORD_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		/* The modem puts its calls on a channel of the SLIMbus itself */
+		modem-record-dai-link {
+			link-name = "Modem Record";
+
+			cpu {
+				sound-dai = <&q6afedai SLIMBUS_4_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
 	};
 
 	/* The PCM link to the WCNSS has no codec: the generic 8/16 kHz mono end */
