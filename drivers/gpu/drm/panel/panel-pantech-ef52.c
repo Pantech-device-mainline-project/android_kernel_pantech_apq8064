@@ -32,6 +32,7 @@ struct ef52_panel {
 	struct gpio_desc *bl_ctl;
 	struct gpio_desc *bl_en;
 	bool enabled;
+	bool boot_on;		/* as the bootloader left it */
 };
 
 static inline struct ef52_panel *to_ef52_panel(struct drm_panel *panel)
@@ -54,6 +55,15 @@ static void ef52_panel_power_off(struct ef52_panel *ctx)
 	ef52_panel_set_vci(ctx, 0);
 	regulator_disable(ctx->vddio);
 	regulator_disable(ctx->avdd);
+}
+
+static void ef52_panel_reset_touch(struct ef52_panel *ctx)
+{
+	if (ctx->touch_reset) {
+		gpiod_set_value_cansleep(ctx->touch_reset, 1);
+		msleep(50);
+		gpiod_set_value_cansleep(ctx->touch_reset, 0);
+	}
 }
 
 static int ef52_panel_power_on(struct ef52_panel *ctx)
@@ -90,11 +100,7 @@ static int ef52_panel_power_on(struct ef52_panel *ctx)
 	usleep_range(10000, 11000);
 
 	/* The touch controller is in the panel and lost its power with it */
-	if (ctx->touch_reset) {
-		gpiod_set_value_cansleep(ctx->touch_reset, 1);
-		msleep(50);
-		gpiod_set_value_cansleep(ctx->touch_reset, 0);
-	}
+	ef52_panel_reset_touch(ctx);
 
 	return 0;
 }
@@ -103,16 +109,22 @@ static int ef52_panel_prepare(struct drm_panel *panel)
 {
 	struct ef52_panel *ctx = to_ef52_panel(panel);
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	bool boot_on = ctx->boot_on;
 	int ret;
 
-	ret = ef52_panel_power_on(ctx);
-	if (ret)
-		return ret;
+	ctx->boot_on = false;
+	if (!boot_on) {
+		ret = ef52_panel_power_on(ctx);
+		if (ret)
+			return ret;
+	}
 
 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 100);
 
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
+	/* Still lit with the picture of the bootloader: do not blank it */
+	if (!boot_on)
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x2c);
 	/* Adapt the backlight to the content, for moving images */
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_POWER_SAVE, 0x03);
@@ -222,6 +234,45 @@ static const struct backlight_properties ef52_panel_bl_props = {
 	.max_brightness = 220,	/* the most that the vendor kernel sets */
 };
 
+/* Leaves the panel as it is, for the next probe */
+static void ef52_panel_release(struct ef52_panel *ctx)
+{
+	regulator_disable(ctx->vddio);
+	regulator_disable(ctx->avdd);
+}
+
+/*
+ * The bootloader leaves the panel on with its logo, which stays in the memory
+ * of the panel up to the first frame as long as it keeps its power.
+ */
+static int ef52_panel_take_over(struct ef52_panel *ctx)
+{
+	unsigned int i;
+	int ret;
+
+	ctx->boot_on = !gpiod_get_value_cansleep(ctx->reset) &&
+		       gpiod_get_value_cansleep(ctx->bl_en) > 0;
+
+	if (ctx->boot_on) {
+		ret = regulator_enable(ctx->avdd);
+		if (ret)
+			return ret;
+		ret = regulator_enable(ctx->vddio);
+		if (ret) {
+			regulator_disable(ctx->avdd);
+			return ret;
+		}
+	}
+
+	gpiod_direction_output(ctx->reset, !ctx->boot_on);
+	for (i = 0; i < ctx->vci->ndescs; i++)
+		gpiod_direction_output(ctx->vci->desc[i], ctx->boot_on);
+	gpiod_direction_output(ctx->bl_ctl, ctx->boot_on);
+	gpiod_direction_output(ctx->bl_en, ctx->boot_on);
+
+	return 0;
+}
+
 static int ef52_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -241,7 +292,7 @@ static int ef52_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->vddio))
 		return dev_err_probe(dev, PTR_ERR(ctx->vddio), "failed to get vddio\n");
 
-	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
 	if (IS_ERR(ctx->reset))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset), "failed to get reset\n");
 
@@ -249,15 +300,15 @@ static int ef52_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->touch_reset))
 		return dev_err_probe(dev, PTR_ERR(ctx->touch_reset), "failed to get touch-reset\n");
 
-	ctx->vci = devm_gpiod_get_array(dev, "vci", GPIOD_OUT_LOW);
+	ctx->vci = devm_gpiod_get_array(dev, "vci", GPIOD_ASIS);
 	if (IS_ERR(ctx->vci))
 		return dev_err_probe(dev, PTR_ERR(ctx->vci), "failed to get vci\n");
 
-	ctx->bl_ctl = devm_gpiod_get(dev, "backlight-ctl", GPIOD_OUT_LOW);
+	ctx->bl_ctl = devm_gpiod_get(dev, "backlight-ctl", GPIOD_ASIS);
 	if (IS_ERR(ctx->bl_ctl))
 		return dev_err_probe(dev, PTR_ERR(ctx->bl_ctl), "failed to get backlight-ctl\n");
 
-	ctx->bl_en = devm_gpiod_get(dev, "backlight-enable", GPIOD_OUT_LOW);
+	ctx->bl_en = devm_gpiod_get(dev, "backlight-enable", GPIOD_ASIS);
 	if (IS_ERR(ctx->bl_en))
 		return dev_err_probe(dev, PTR_ERR(ctx->bl_en), "failed to get backlight-enable\n");
 
@@ -276,11 +327,17 @@ static int ef52_panel_probe(struct mipi_dsi_device *dsi)
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
 				     "failed to register the backlight\n");
 
+	ret = ef52_panel_take_over(ctx);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to take the panel over\n");
+
 	drm_panel_add(&ctx->panel);
 
 	ret = mipi_dsi_attach(dsi);
 	if (ret) {
 		drm_panel_remove(&ctx->panel);
+		if (ctx->boot_on)
+			ef52_panel_release(ctx);
 		return dev_err_probe(dev, ret, "failed to attach to the DSI host\n");
 	}
 
@@ -293,6 +350,8 @@ static void ef52_panel_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
+	if (ctx->boot_on)
+		ef52_panel_power_off(ctx);
 }
 
 static const struct of_device_id ef52_panel_of_match[] = {
