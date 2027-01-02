@@ -2,6 +2,7 @@
 // Copyright (c) 2018, Linaro Limited
 
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -13,6 +14,8 @@
 #define WCD9335_DEFAULT_MCLK_RATE	9600000
 
 struct apq8096_card_data {
+	/* Channel of the first SLIMbus RX port of the codec */
+	unsigned int rx_ch_base;
 	/* MSM8x74 internal BT voice link: 8 kHz (CVSD) or 16 kHz (mSBC) */
 	unsigned int bt_sco_rate;
 };
@@ -125,6 +128,7 @@ static const struct snd_soc_ops apq8096_ops = {
 
 static int apq8096_init(struct snd_soc_pcm_runtime *rtd)
 {
+	struct apq8096_card_data *data = snd_soc_card_get_drvdata(rtd->card);
 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 
 	/*
@@ -133,11 +137,14 @@ static int apq8096_init(struct snd_soc_pcm_runtime *rtd)
 	 * TX1, TX2, TX3, TX4, TX5, TX6, TX7, TX8, TX9, TX10, TX11, TX12, TX13
 	 * TX14, TX15, TX16
 	 */
-	unsigned int rx_ch[SLIM_MAX_RX_PORTS] = {144, 145, 146, 147, 148, 149,
-					150, 151, 152, 153, 154, 155, 156};
+	unsigned int rx_ch[SLIM_MAX_RX_PORTS];
 	unsigned int tx_ch[SLIM_MAX_TX_PORTS] = {128, 129, 130, 131, 132, 133,
 					    134, 135, 136, 137, 138, 139,
 					    140, 141, 142, 143};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(rx_ch); i++)
+		rx_ch[i] = data->rx_ch_base + i;
 
 	snd_soc_dai_set_channel_map(codec_dai, ARRAY_SIZE(tx_ch),
 					tx_ch, ARRAY_SIZE(rx_ch), rx_ch);
@@ -158,6 +165,11 @@ static void apq8096_add_be_ops(struct snd_soc_card *card)
 			link->be_hw_params_fixup = apq8096_be_hw_params_fixup;
 			link->init = apq8096_init;
 			link->ops = &apq8096_ops;
+		} else if (!link->dynamic) {
+			/* The codec with an external modem, without the DSP */
+			link->nonatomic = 1;
+			link->ignore_suspend = 1;
+			link->ignore_pmdown_time = 1;
 		}
 	}
 }
@@ -177,6 +189,7 @@ static int apq8096_platform_probe(struct platform_device *pdev)
 	if (!data)
 		return -ENOMEM;
 	data->bt_sco_rate = 8000;
+	data->rx_ch_base = (uintptr_t)of_device_get_match_data(dev);
 	snd_soc_card_set_drvdata(card, data);
 	card->controls = apq8096_controls;
 	card->num_controls = ARRAY_SIZE(apq8096_controls);
@@ -194,7 +207,9 @@ static int apq8096_platform_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id msm_snd_apq8096_dt_match[] = {
-	{.compatible = "qcom,apq8096-sndcard"},
+	/* An external modem counts on the channels of the ports of the WCD9310 */
+	{.compatible = "qcom,apq8064-sndcard", .data = (void *)138},
+	{.compatible = "qcom,apq8096-sndcard", .data = (void *)144},
 	{}
 };
 
