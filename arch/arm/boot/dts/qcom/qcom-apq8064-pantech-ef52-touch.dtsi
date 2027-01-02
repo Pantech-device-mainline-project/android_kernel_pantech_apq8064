@@ -34,12 +34,14 @@
 
 		rmi4-f01@1 {
 			reg = <0x1>;
-			syna,nosleep-mode = <1>;
 		};
 
 		rmi4-f11@11 {
 			reg = <0x11>;
 			syna,sensor-type = <1>;
+			/* 30 is the default */
+			pantech,glove-threshold = <12>;
+			pantech,edge-finger-size = <54000 60000>;
 		};
 	};
 };
