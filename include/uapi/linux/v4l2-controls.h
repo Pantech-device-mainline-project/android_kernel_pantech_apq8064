@@ -264,6 +264,8 @@ enum v4l2_colorfx {
 #define V4L2_CID_CE1502_FOCUS_AREA		(V4L2_CID_USER_CE1502_BASE + 0)
 /* Still pictures as fast as the sensor gives them, raw ones with the same settings */
 #define V4L2_CID_CE1502_BURST			(V4L2_CID_USER_CE1502_BASE + 1)
+/* On top of V4L2_CID_ISO_SENSITIVITY, in hundredths of a stop */
+#define V4L2_CID_CE1502_ISO_FINE		(V4L2_CID_USER_CE1502_BASE + 2)
 
 /* MPEG-class control IDs */
 /* The MPEG controls are applicable to all codec controls

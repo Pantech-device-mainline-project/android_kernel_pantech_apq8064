@@ -254,6 +254,7 @@ struct ce1502 {
 		struct v4l2_ctrl *exposure_auto;
 		struct v4l2_ctrl *exposure;
 		struct v4l2_ctrl *iso;
+		struct v4l2_ctrl *iso_fine;
 	};
 	struct {
 		/* Cluster */
@@ -450,7 +451,7 @@ static int ce1502_set_exposure(struct ce1502 *ce)
 		return ce1502_set_lock(ce);
 
 	time = ce1502_time_stops(ce->exposure->val);
-	iso = ce1502_iso_stops(ce1502_isos[ce->iso->val]);
+	iso = ce1502_iso_stops(ce1502_isos[ce->iso->val]) + ce->iso_fine->val;
 
 	/*
 	 * Not used by the downstream driver, it is in the firmware. The same
@@ -489,6 +490,8 @@ static void ce1502_get_exposure(struct ce1502 *ce, const u8 *buf)
 			      ce1502_iso_stops(ce1502_isos[i + 1]))
 			break;
 	ce->iso->val = i;
+	ce->iso_fine->val = clamp_t(s32, iso - ce1502_iso_stops(ce1502_isos[i]),
+				    ce->iso_fine->minimum, ce->iso_fine->maximum);
 }
 
 /* Not used by the downstream driver either. The chip takes 1024 / gain. */
@@ -856,6 +859,16 @@ static const struct v4l2_ctrl_config ce1502_burst_ctrl = {
 	.step = 1,
 };
 
+static const struct v4l2_ctrl_config ce1502_iso_fine_ctrl = {
+	.ops = &ce1502_ctrl_ops,
+	.id = V4L2_CID_CE1502_ISO_FINE,
+	.name = "ISO Sensitivity, Fine",
+	.type = V4L2_CTRL_TYPE_INTEGER,
+	.min = -50,
+	.max = 50,
+	.step = 1,
+};
+
 static int ce1502_init_ctrls(struct ce1502 *ce)
 {
 	struct v4l2_ctrl_handler *hdl = &ce->ctrls;
@@ -900,6 +913,7 @@ static int ce1502_init_ctrls(struct ce1502 *ce)
 					 2, 2500, 1, 333);
 	ce->iso = v4l2_ctrl_new_int_menu(hdl, ops, V4L2_CID_ISO_SENSITIVITY,
 					 ARRAY_SIZE(ce1502_isos) - 1, 3, ce1502_isos);
+	ce->iso_fine = v4l2_ctrl_new_custom(hdl, &ce1502_iso_fine_ctrl, NULL);
 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_3A_LOCK, 0,
 			  V4L2_LOCK_EXPOSURE | V4L2_LOCK_WHITE_BALANCE, 0, 0);
 	ctrl = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FOCUS_ABSOLUTE, 0,
@@ -932,7 +946,7 @@ static int ce1502_init_ctrls(struct ce1502 *ce)
 		return hdl->error;
 	}
 
-	v4l2_ctrl_auto_cluster(3, &ce->exposure_auto, V4L2_EXPOSURE_MANUAL, true);
+	v4l2_ctrl_auto_cluster(4, &ce->exposure_auto, V4L2_EXPOSURE_MANUAL, true);
 	v4l2_ctrl_auto_cluster(3, &ce->wb, V4L2_WHITE_BALANCE_MANUAL, true);
 
 	ce->sd.ctrl_handler = hdl;
