@@ -586,6 +586,11 @@ static int rmi_f01_config(struct rmi_function *fn)
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
 	int error;
 
+	/* The interrupt that tells of a reset of the device */
+	error = fn->rmi_dev->driver->set_irq_bits(fn->rmi_dev, fn->irq_mask);
+	if (error)
+		return error;
+
 	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
 			  f01->device_control.ctrl0);
 	if (error) {
