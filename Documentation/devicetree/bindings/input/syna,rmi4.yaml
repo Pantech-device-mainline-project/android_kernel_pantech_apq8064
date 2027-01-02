@@ -182,6 +182,22 @@ patternProperties:
         description:
           Time to wait after issuing a rezero command.
 
+      pantech,glove-threshold:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        minimum: 1
+        maximum: 255
+        description:
+          The least Z of a touch in the high sensitivity mode, for gloves.
+          Without it there is no such mode.
+
+      pantech,edge-finger-size:
+        $ref: /schemas/types.yaml#/definitions/uint32-array
+        minItems: 2
+        maxItems: 2
+        description:
+          What the device takes for a finger at the edges, without and with a
+          charger connected, whose noise the device filters then.
+
     required:
       - reg
 
