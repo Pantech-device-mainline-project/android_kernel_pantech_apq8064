@@ -186,6 +186,15 @@ config SND_SOC_MSM8996
 	  APQ8096 SoC-based systems.
 	  Say Y if you want to use audio device on this SoCs
 
+config SND_SOC_QCOM_MODEM_VOICE
+	tristate "Calls of an external modem on the codec of the SLIMbus"
+	depends on OF
+	help
+	  The end of the codec for the circuit switched calls of an external
+	  modem with SLIMbus ports of its own, such as the MDM9615 next to an
+	  APQ8064. The audio DSP does not take part in them.
+	  Say Y or M if you want to have sound in such calls.
+
 config SND_SOC_SDM845
 	tristate "SoC Machine driver for SDM845 boards"
 	depends on QCOM_APR && I2C && SOUNDWIRE
