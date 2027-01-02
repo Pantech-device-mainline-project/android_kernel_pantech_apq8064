@@ -1287,7 +1287,7 @@ static int rmi_f11_config(struct rmi_function *fn)
 		drv->set_irq_bits(fn->rmi_dev, f11->rel_mask);
 
 	rc = f11_write_control_regs(fn, &f11->sens_query,
-			   &f11->dev_controls, fn->fd.query_base_addr);
+			   &f11->dev_controls, fn->fd.control_base_addr);
 	if (rc < 0)
 		return rc;
 
