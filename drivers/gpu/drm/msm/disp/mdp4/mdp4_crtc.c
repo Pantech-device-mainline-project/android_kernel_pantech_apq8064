@@ -900,6 +900,23 @@ void mdp4_crtc_wait_for_commit_done(struct drm_crtc *crtc)
 		mdp4_crtc_wait_for_flush_done(crtc);
 }
 
+/*
+ * A commit is over once its flip is: userspace gets -EBUSY for a flip that
+ * comes before that, which is what it does right after it set a mode.
+ */
+void mdp4_crtc_complete_commit(struct drm_crtc *crtc)
+{
+	struct drm_crtc_commit *commit = crtc->state->commit;
+
+	if (!to_mdp4_crtc(crtc)->cmd_mode || !crtc->state->active || !commit)
+		return;
+
+	if (!wait_for_completion_timeout(&commit->flip_done,
+					 msecs_to_jiffies(100)))
+		dev_warn_ratelimited(crtc->dev->dev, "%s: flip time out\n",
+				     to_mdp4_crtc(crtc)->name);
+}
+
 static const char *dma_names[] = {
 		"DMA_P", "DMA_S", "DMA_E",
 };
