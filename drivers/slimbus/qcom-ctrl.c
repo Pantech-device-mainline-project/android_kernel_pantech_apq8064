@@ -76,7 +76,8 @@
 
 /*
  * The messages of a satellite, that is another processor (the Hexagon of the
- * audio) that has ports on the bus and that asks the manager for the channels
+ * audio, or that of an external modem) that has ports on the bus and that asks
+ * the manager for the channels
  */
 #define SLIM_USR_MC_MASTER_CAPABILITY	0x0
 #define SLIM_USR_MC_ADDR_QUERY		0xD
@@ -101,7 +102,7 @@
 #define QC_PROD_SLAVE		0x10
 #define QC_DEVID_SAT1		3
 #define QC_DEVID_SAT2		4
-#define QCOM_SLIM_NSATS		2
+#define QCOM_SLIM_NSATS		4
 
 /*
  * The bus always runs in the highest gear while it is awake, with 4 of every
@@ -875,16 +876,28 @@ static int qcom_slim_sat_send(struct qcom_slim_ctrl *ctrl, u8 laddr, u8 mt,
 	return slim_do_transfer(&ctrl->ctrl, &txn);
 }
 
-static void qcom_slim_sat_present(struct qcom_slim_ctrl *ctrl, int idx, u8 laddr)
+/* The satellites of two processors may only differ in the product code */
+static int qcom_slim_find_sat(struct qcom_slim_ctrl *ctrl, u8 laddr)
+{
+	int i;
+
+	for (i = 0; i < QCOM_SLIM_NSATS; i++)
+		if (ctrl->sats[i].present && ctrl->sats[i].laddr == laddr)
+			return i;
+
+	return -ENODEV;
+}
+
+static void qcom_slim_sat_present(struct qcom_slim_ctrl *ctrl, u8 laddr)
 {
 	static const u8 capability[] = {
 		SAT_MAGIC_LSB, SAT_MAGIC_MSB, SAT_MSG_VER, SAT_MSG_PROT,
 	};
-	struct qcom_slim_sat *sat = &ctrl->sats[idx];
+	int idx = qcom_slim_find_sat(ctrl, laddr);
 	int i, ret, retries = QCOM_LADDR_RETRIES;
 
 	/* The processor has restarted if it was there before */
-	if (sat->present) {
+	if (idx >= 0) {
 		mutex_lock(&ctrl->chan_lock);
 		for (i = 0; i < QCOM_SLIM_NCHANS; i++) {
 			struct qcom_slim_chan *chan = &ctrl->chans[i];
@@ -895,10 +908,18 @@ static void qcom_slim_sat_present(struct qcom_slim_ctrl *ctrl, int idx, u8 laddr
 		}
 		qcom_slim_reconfigure(ctrl, OWNER_SAT(idx));
 		mutex_unlock(&ctrl->chan_lock);
+	} else {
+		for (idx = 0; idx < QCOM_SLIM_NSATS; idx++)
+			if (!ctrl->sats[idx].present)
+				break;
+		if (idx == QCOM_SLIM_NSATS) {
+			dev_err(ctrl->dev, "too many satellites\n");
+			return;
+		}
 	}
 
-	sat->laddr = laddr;
-	sat->present = true;
+	ctrl->sats[idx].laddr = laddr;
+	ctrl->sats[idx].present = true;
 
 	do {
 		ret = qcom_slim_sat_send(ctrl, laddr, SLIM_MSG_MT_SRC_REFERRED_USER,
@@ -995,10 +1016,8 @@ static void qcom_slim_sat_message(struct qcom_slim_ctrl *ctrl, const u8 *buf)
 	int i, owner, ret;
 	u8 ack[2], msg[2];
 
-	for (i = 0; i < QCOM_SLIM_NSATS; i++)
-		if (ctrl->sats[i].present && ctrl->sats[i].laddr == laddr)
-			break;
-	if (i == QCOM_SLIM_NSATS) {
+	i = qcom_slim_find_sat(ctrl, laddr);
+	if (i < 0) {
 		dev_err(ctrl->dev, "message %x from unknown satellite %d\n", mc, laddr);
 		return;
 	}
@@ -1109,11 +1128,11 @@ static void qcom_slim_present(struct qcom_slim_ctrl *ctrl, const u8 *buf)
 
 	if (ea.manf_id == QC_MANF_ID && (ea.prod_code & 0xFF) != QC_PROD_SLAVE &&
 	    (ea.dev_index == QC_DEVID_SAT1 || ea.dev_index == QC_DEVID_SAT2))
-		qcom_slim_sat_present(ctrl, ea.dev_index - QC_DEVID_SAT1, laddr);
+		qcom_slim_sat_present(ctrl, laddr);
 
 	/* Let the clock pause once everything that is known has shown up */
 	if (!ctrl->enumerated &&
-	    (ctrl->sats[0].present || ctrl->sats[1].present) &&
+	    ctrl->sats[0].present &&
 	    !device_for_each_child(ctrl->dev, NULL, qcom_slim_child_absent)) {
 		ctrl->enumerated = true;
 		pm_runtime_mark_last_busy(ctrl->dev);
