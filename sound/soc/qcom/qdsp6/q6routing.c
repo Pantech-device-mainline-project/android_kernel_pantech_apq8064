@@ -136,7 +136,9 @@
 	{ mix_name, "LPI_MI2S_TX_4", "LPI_MI2S_TX_4" },		\
 	{ mix_name, "LPI_MI2S_TX_5", "LPI_MI2S_TX_5" },		\
 	{ mix_name, "LPI_MI2S_TX_6", "LPI_MI2S_TX_6" },		\
-	{ mix_name, "INT_BT_SCO_TX", "INT_BT_SCO_TX" }
+	{ mix_name, "INT_BT_SCO_TX", "INT_BT_SCO_TX" },		\
+	{ mix_name, "INCALL_RECORD_RX", "INCALL_RECORD_RX" },	\
+	{ mix_name, "INCALL_RECORD_TX", "INCALL_RECORD_TX" }
 
 #define Q6ROUTING_TX_MIXERS(id)						\
 	SOC_SINGLE_EXT("PRI_MI2S_TX", PRIMARY_MI2S_TX,			\
@@ -357,6 +359,12 @@
 		msm_routing_put_audio_mixer),				\
 	SOC_SINGLE_EXT("INT_BT_SCO_TX", INT_BT_SCO_TX,			\
 		id, 1, 0, msm_routing_get_audio_mixer,			\
+		msm_routing_put_audio_mixer),				\
+	SOC_SINGLE_EXT("INCALL_RECORD_RX", INCALL_RECORD_RX,		\
+		id, 1, 0, msm_routing_get_audio_mixer,			\
+		msm_routing_put_audio_mixer),				\
+	SOC_SINGLE_EXT("INCALL_RECORD_TX", INCALL_RECORD_TX,		\
+		id, 1, 0, msm_routing_get_audio_mixer,			\
 		msm_routing_put_audio_mixer),
 
 struct session_data {
@@ -373,6 +381,12 @@ struct session_data {
 	int fedai_id;
 	unsigned long copp_map;
 	struct q6copp *copps[MAX_COPPS_PER_PORT];
+	/*
+	 * The first version of the DSP records the sides of a call to a port
+	 * each: a stream can take the uplink along with the port it has
+	 */
+	bool mix_uplink;
+	struct q6copp *uplink_copp;
 };
 
 struct msm_routing_data {
@@ -447,6 +461,22 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
 		num_copps++;
 	}
 
+	if (session->mix_uplink && session->port_id == INCALL_RECORD_RX) {
+		copp = q6adm_open(routing_data->dev, INCALL_RECORD_TX,
+				  session->path_type, session->sample_rate,
+				  session->channels, topology, perf_mode,
+				  session->bits_per_sample, 0, 0);
+		if (IS_ERR_OR_NULL(copp)) {
+			dev_warn(routing_data->dev,
+				 "no uplink in the record of the call\n");
+		} else {
+			session->uplink_copp = copp;
+			payload.port_id[num_copps] = INCALL_RECORD_TX;
+			payload.copp_idx[num_copps] = q6adm_get_copp_id(copp);
+			num_copps++;
+		}
+	}
+
 	if (num_copps) {
 		payload.num_copps = num_copps;
 		payload.session_id = stream_id;
@@ -496,6 +526,11 @@ void q6routing_stream_close(int fedai_id, int stream_type)
 		}
 	}
 
+	if (session->uplink_copp) {
+		q6adm_close(routing_data->dev, session->uplink_copp);
+		session->uplink_copp = NULL;
+	}
+
 	session->fedai_id = -1;
 	session->copp_map = 0;
 }
@@ -512,7 +547,8 @@ static int msm_routing_get_audio_mixer(struct snd_kcontrol *kcontrol,
 	struct msm_routing_data *priv = dev_get_drvdata(c->dev);
 	struct session_data *session = &priv->sessions[session_id];
 
-	if (session->port_id == mc->reg)
+	if (session->port_id == mc->reg ||
+	    (mc->reg == INCALL_RECORD_TX && session->mix_uplink))
 		ucontrol->value.integer.value[0] = 1;
 	else
 		ucontrol->value.integer.value[0] = 0;
@@ -532,8 +568,20 @@ static int msm_routing_put_audio_mixer(struct snd_kcontrol *kcontrol,
 	int be_id = mc->reg;
 	int session_id = mc->shift;
 	struct session_data *session = &data->sessions[session_id];
+	bool on = ucontrol->value.integer.value[0];
 
-	if (ucontrol->value.integer.value[0]) {
+	/* On top of the downlink, the uplink is mixed in */
+	if (be_id == INCALL_RECORD_TX &&
+	    (on ? session->port_id == INCALL_RECORD_RX : session->mix_uplink)) {
+		if (session->mix_uplink == on)
+			return 0;
+
+		session->mix_uplink = on;
+		snd_soc_dapm_mixer_update_power(dapm, kcontrol, on, update);
+		return 1;
+	}
+
+	if (on) {
 		if (session->port_id == be_id)
 			return 0;
 

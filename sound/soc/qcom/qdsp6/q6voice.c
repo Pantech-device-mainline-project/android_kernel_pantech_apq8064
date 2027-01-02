@@ -122,6 +122,8 @@ struct q6voice_path_runtime {
 	struct q6voice_cal *cal;
 	struct q6voice_cal_v1 *cal_v1;
 	struct q6voice_oob oob;
+	/* The stream sends the call to the pseudo ports, see q6voice_set_record() */
+	bool recording;
 };
 
 struct q6voice_path {
@@ -139,6 +141,8 @@ struct q6voice {
 	struct q6voice_path paths[Q6VOICE_PATH_COUNT];
 	/* Microphone of the calls muted, for the running and the next ones */
 	bool tx_mute;
+	/* Calls recorded, the running and the next ones */
+	bool record;
 	/* ACDB ids of the devices of the calls, 0 when without calibration */
 	unsigned int acdb_id[2];
 	/* Restarts the running calls with the ids, once both came */
@@ -616,6 +620,40 @@ static void q6voice_voip_teardown(struct q6voice_path *p)
 	oob->buf = NULL;
 }
 
+/*
+ * Records the call of a running path or stops: the stream of the AP for its
+ * own calls, a passive one on the stream of the modem for the others
+ */
+static int q6voice_path_record(struct q6voice_path *p, bool record)
+{
+	struct q6voice_path_runtime *runtime = p->runtime;
+	struct q6voice_session *cvs = runtime->sessions[Q6VOICE_SERVICE_CVS];
+	int ret;
+
+	if (record == runtime->recording)
+		return 0;
+
+	if (!cvs) {
+		const char *name = q6mvm_get_session_name(p->type);
+
+		if (!record)
+			return 0;
+		if (!name)
+			return -EINVAL;
+
+		cvs = q6cvs_passive_session_create(p->type, name);
+		if (IS_ERR(cvs))
+			return PTR_ERR(cvs);
+		runtime->sessions[Q6VOICE_SERVICE_CVS] = cvs;
+	}
+
+	ret = q6cvs_record(cvs, record);
+	if (!ret)
+		runtime->recording = record;
+
+	return ret;
+}
+
 static int q6voice_path_start(struct q6voice_path *p)
 {
 	struct device *dev = p->v->dev;
@@ -723,6 +761,9 @@ static int q6voice_path_start(struct q6voice_path *p)
 	if (READ_ONCE(p->v->tx_mute) && q6cvp_set_tx_mute(cvp, true))
 		dev_warn(dev, "failed to mute the microphone\n");
 
+	if (READ_ONCE(p->v->record) && q6voice_path_record(p, true))
+		dev_warn(dev, "failed to record the call\n");
+
 	return ret;
 
 start_err:
@@ -780,6 +821,10 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	int ret;
 
 	dev_dbg(dev, "stop path %d\n", p->type);
+
+	if (q6voice_path_record(p, false))
+		dev_warn(dev, "failed to stop recording the call\n");
+	p->runtime->recording = false;
 
 	ret = q6mvm_start(mvm, false);
 	if (ret)
@@ -1043,6 +1088,40 @@ int q6voice_set_tx_mute(struct q6voice *v, bool mute)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+
+bool q6voice_get_record(struct q6voice *v)
+{
+	return READ_ONCE(v->record);
+}
+EXPORT_SYMBOL_GPL(q6voice_get_record);
+
+/* Records the running calls and the next ones to the pseudo port, or stops */
+int q6voice_set_record(struct q6voice *v, bool record)
+{
+	enum q6voice_path_type path;
+	int ret = 0;
+
+	WRITE_ONCE(v->record, record);
+
+	for (path = 0; path < Q6VOICE_PATH_COUNT; ++path) {
+		struct q6voice_path *p = &v->paths[path];
+
+		mutex_lock(&p->lock);
+		if (p->runtime && p->runtime->started == 3) {
+			int err = q6voice_path_record(p, record);
+
+			if (err) {
+				dev_err(v->dev, "failed to %s recording path %d: %d\n",
+					record ? "start" : "stop", path, err);
+				ret = err;
+			}
+		}
+		mutex_unlock(&p->lock);
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6voice_set_record);
 
 MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
 MODULE_DESCRIPTION("Q6Voice driver");
