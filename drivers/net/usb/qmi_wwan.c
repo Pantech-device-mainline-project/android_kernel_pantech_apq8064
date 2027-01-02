@@ -1061,6 +1061,13 @@ static int qmi_wwan_bind_rmnet(struct usbnet *dev, struct usb_interface *intf)
 {
 	strscpy(dev->net->name, "rmnet_usb%d");
 
+	/*
+	 * usbnet receives no more than the MTU by default. Android lowers it
+	 * to what the carrier asks for, but the network may still send larger
+	 * packets. The vendor driver does not follow the MTU either here.
+	 */
+	dev->rx_urb_size = 2048;
+
 	return qmi_wwan_bind(dev, intf);
 }
 
