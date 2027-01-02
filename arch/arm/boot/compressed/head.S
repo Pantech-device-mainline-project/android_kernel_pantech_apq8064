@@ -487,12 +487,17 @@ dtb_check_done:
 		 * which follows (up to 18 MiB, as for a recovery) and the
 		 * splash (from 0x03200000 to 0x05000000 for a DTB at
 		 * 0x01e00000): the ramdisk is not passed to us, but only the
-		 * DTB.
+		 * DTB. One appended to us moves along: there is nothing to
+		 * avoid then, and the ramdisk may be where the copy would go.
 		 */
 		cmp	r8, r4
 		bls	2f			@ no DTB above the kernel
 		adr	r0, restart
-		bic	r0, r0, #31
+		cmp	r8, r0
+		blo	3f
+		cmp	r8, r6
+		blo	2f			@ it is the appended one
+3:		bic	r0, r0, #31
 		sub	r0, r6, r0
 		add	r0, r0, r10		@ end of the copy
 		cmp	r0, r8
