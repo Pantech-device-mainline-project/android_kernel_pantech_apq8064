@@ -9,9 +9,13 @@
 #include <linux/device.h>
 #include <linux/input.h>
 #include <linux/input/mt.h>
+#include <linux/notifier.h>
+#include <linux/power_supply.h>
 #include <linux/rmi.h>
 #include <linux/slab.h>
 #include <linux/of.h>
+#include <linux/sysfs.h>
+#include <linux/workqueue.h>
 #include "rmi_driver.h"
 #include "rmi_2d_sensor.h"
 
@@ -455,6 +459,11 @@ struct f11_2d_sensor_queries {
 
 #define RMI_F11_CTRL_REG_COUNT          12
 
+/* Where nothing but the absolute mode and the tuning of Z comes before it */
+#define RMI_F11_Z_TOUCH_THRESHOLD       10
+/* The size of the fingers at the edges, 16 bits, in the TM2440 */
+#define RMI_F11_EDGE_FINGER_SIZE        28
+
 struct f11_2d_ctrl {
 	u8              ctrl0_11[RMI_F11_CTRL_REG_COUNT];
 	u16             ctrl0_11_address;
@@ -519,6 +528,15 @@ struct f11_2d_data {
  * poor electrical behavior on resume, where the initial calibration of the
  * sensor(s) coming out of sleep state may be bogus.
  * @sensors - per sensor data structures.
+ * @touch_mode - the mode set with the touch_mode attribute of the device.
+ * @touch_mode_attr - that attribute, which is there with a glove_threshold.
+ * @z_threshold - the least Z of a touch, as the device comes with it.
+ * @glove_threshold - the same for the high sensitivity, 0 without that.
+ * @edge_finger_size - what the device takes for a finger at the edges, without
+ * and with a charger, 0 to leave it.
+ * @charger - whether there is a charger.
+ * @charger_nb - tells of changes of the power supplies.
+ * @charger_work - follows them.
  */
 struct f11_data {
 	bool has_query9;
@@ -536,6 +554,20 @@ struct f11_data {
 	struct rmi_2d_sensor_platform_data sensor_pdata;
 	unsigned long *abs_mask;
 	unsigned long *rel_mask;
+	unsigned int touch_mode;
+	struct device_attribute touch_mode_attr;
+	u8 z_threshold;
+	u32 glove_threshold;
+	u32 edge_finger_size[2];
+	bool charger;
+	struct notifier_block charger_nb;
+	struct work_struct charger_work;
+};
+
+/* The numbers are common to the touchscreens that have a touch_mode */
+enum f11_touch_mode {
+	F11_MODE_NORMAL	= 0,
+	F11_MODE_GLOVE	= 1,
 };
 
 enum f11_finger_state {
@@ -1269,6 +1301,160 @@ static int rmi_f11_initialize(struct rmi_function *fn)
 	return 0;
 }
 
+static ssize_t touch_mode_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct f11_data *f11 = container_of(attr, struct f11_data,
+					    touch_mode_attr);
+
+	return sysfs_emit(buf, "%u\n", f11->touch_mode);
+}
+
+static ssize_t touch_mode_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct f11_data *f11 = container_of(attr, struct f11_data,
+					    touch_mode_attr);
+	struct rmi_function *fn = f11->sensor.fn;
+	unsigned int mode;
+	u8 *threshold;
+	int error;
+
+	error = kstrtouint(buf, 0, &mode);
+	if (error)
+		return error;
+
+	if (mode > F11_MODE_GLOVE)
+		return -EINVAL;
+
+	guard(mutex)(&f11->dev_controls_mutex);
+
+	/* Should the write fail, the next configuration has it */
+	f11->touch_mode = mode;
+	threshold = &f11->dev_controls.ctrl0_11[RMI_F11_Z_TOUCH_THRESHOLD];
+	*threshold = mode == F11_MODE_GLOVE ? f11->glove_threshold :
+					      f11->z_threshold;
+
+	/* The hysteresis comes next, and is lost if it is not written as well */
+	error = rmi_write_block(fn->rmi_dev, fn->fd.control_base_addr +
+				RMI_F11_Z_TOUCH_THRESHOLD, threshold, 2);
+	return error ? error : count;
+}
+
+static int rmi_f11_write_edge_finger_size(struct rmi_function *fn)
+{
+	struct f11_data *f11 = dev_get_drvdata(&fn->dev);
+	__le16 size = cpu_to_le16(f11->edge_finger_size[f11->charger]);
+
+	if (!size)
+		return 0;
+
+	return rmi_write_block(fn->rmi_dev, fn->fd.control_base_addr +
+			       RMI_F11_EDGE_FINGER_SIZE, &size, sizeof(size));
+}
+
+static void rmi_f11_charger_work(struct work_struct *work)
+{
+	struct f11_data *f11 = container_of(work, struct f11_data,
+					    charger_work);
+	struct rmi_function *fn = f11->sensor.fn;
+	struct rmi_driver_data *data = dev_get_drvdata(&fn->rmi_dev->dev);
+	bool charger = power_supply_is_system_supplied() > 0;
+	int error;
+
+	guard(mutex)(&f11->dev_controls_mutex);
+
+	if (charger == f11->charger)
+		return;
+
+	/* Should a write fail, the next configuration has it */
+	f11->charger = charger;
+	error = rmi_f01_set_charger(data->f01_container, charger);
+	if (!error)
+		error = rmi_f11_write_edge_finger_size(fn);
+	if (error)
+		dev_warn(&fn->dev, "Failed to follow the charger: %d\n", error);
+}
+
+static int rmi_f11_charger_notify(struct notifier_block *nb,
+				  unsigned long event, void *psy)
+{
+	struct f11_data *f11 = container_of(nb, struct f11_data, charger_nb);
+
+	/* Not while the system sleeps, and the device with it */
+	queue_work(system_freezable_wq, &f11->charger_work);
+
+	return NOTIFY_OK;
+}
+
+/* The touch modes and the charger, for the devices whose tuning is known */
+static int rmi_f11_init_modes(struct rmi_function *fn)
+{
+	struct f11_data *f11 = dev_get_drvdata(&fn->dev);
+	struct f11_2d_sensor_queries *query = &f11->sens_query;
+	struct device *dev = fn->rmi_dev->xport->dev;
+	int error;
+
+	device_property_read_u32(&fn->dev, "pantech,glove-threshold",
+				 &f11->glove_threshold);
+	device_property_read_u32_array(&fn->dev, "pantech,edge-finger-size",
+				       f11->edge_finger_size, 2);
+
+	if (!f11->glove_threshold && !f11->edge_finger_size[0])
+		return 0;
+
+	if (!query->has_z_tuning || query->has_rel || query->has_gestures ||
+	    f11->has_query9) {
+		dev_warn(&fn->dev, "No touch modes for these controls\n");
+		f11->glove_threshold = 0;
+		f11->edge_finger_size[0] = 0;
+		return 0;
+	}
+
+	if (f11->glove_threshold) {
+		f11->z_threshold =
+			f11->dev_controls.ctrl0_11[RMI_F11_Z_TOUCH_THRESHOLD];
+
+		sysfs_attr_init(&f11->touch_mode_attr.attr);
+		f11->touch_mode_attr.attr.name = "touch_mode";
+		f11->touch_mode_attr.attr.mode = 0644;
+		f11->touch_mode_attr.show = touch_mode_show;
+		f11->touch_mode_attr.store = touch_mode_store;
+		error = device_create_file(dev, &f11->touch_mode_attr);
+		if (error)
+			return error;
+	}
+
+	if (f11->edge_finger_size[0]) {
+		INIT_WORK(&f11->charger_work, rmi_f11_charger_work);
+		f11->charger_nb.notifier_call = rmi_f11_charger_notify;
+		error = power_supply_reg_notifier(&f11->charger_nb);
+		if (error) {
+			if (f11->glove_threshold)
+				device_remove_file(dev, &f11->touch_mode_attr);
+			return error;
+		}
+		queue_work(system_freezable_wq, &f11->charger_work);
+	}
+
+	return 0;
+}
+
+static void rmi_f11_remove(struct rmi_function *fn)
+{
+	struct f11_data *f11 = dev_get_drvdata(&fn->dev);
+
+	if (f11->edge_finger_size[0]) {
+		power_supply_unreg_notifier(&f11->charger_nb);
+		cancel_work_sync(&f11->charger_work);
+	}
+
+	if (f11->glove_threshold)
+		device_remove_file(fn->rmi_dev->xport->dev,
+				   &f11->touch_mode_attr);
+}
+
 static int rmi_f11_config(struct rmi_function *fn)
 {
 	struct f11_data *f11 = dev_get_drvdata(&fn->dev);
@@ -1286,12 +1472,14 @@ static int rmi_f11_config(struct rmi_function *fn)
 	else
 		drv->set_irq_bits(fn->rmi_dev, f11->rel_mask);
 
+	guard(mutex)(&f11->dev_controls_mutex);
+
 	rc = f11_write_control_regs(fn, &f11->sens_query,
 			   &f11->dev_controls, fn->fd.control_base_addr);
 	if (rc < 0)
 		return rc;
 
-	return 0;
+	return rmi_f11_write_edge_finger_size(fn);
 }
 
 static irqreturn_t rmi_f11_attention(int irq, void *ctx)
@@ -1367,7 +1555,7 @@ static int rmi_f11_probe(struct rmi_function *fn)
 	if (error)
 		return error;
 
-	return 0;
+	return rmi_f11_init_modes(fn);
 }
 
 struct rmi_function_handler rmi_f11_handler = {
@@ -1376,6 +1564,7 @@ struct rmi_function_handler rmi_f11_handler = {
 	},
 	.func		= 0x11,
 	.probe		= rmi_f11_probe,
+	.remove		= rmi_f11_remove,
 	.config		= rmi_f11_config,
 	.attention	= rmi_f11_attention,
 	.resume		= rmi_f11_resume,

@@ -633,6 +633,20 @@ static int rmi_f01_config(struct rmi_function *fn)
 	return 0;
 }
 
+/* Have the device filter the noise of a charger, or not */
+int rmi_f01_set_charger(struct rmi_function *fn, bool connected)
+{
+	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
+
+	if (connected)
+		f01->device_control.ctrl0 |= RMI_F01_CTRL0_CHARGER_BIT;
+	else
+		f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_CHARGER_BIT;
+
+	return rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
+			 f01->device_control.ctrl0);
+}
+
 static int rmi_f01_suspend(struct rmi_function *fn)
 {
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
