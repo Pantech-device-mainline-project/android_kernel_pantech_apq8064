@@ -59,13 +59,8 @@
 				compatible = "syscon-reboot-mode";
 				offset = <0x65c>;
 
-				/*
-				 * The recovery starts by a message on the eMMC:
-				 * for its own mode the bootloader would start
-				 * it past lk2nd.
-				 */
 				mode-normal = <0x77665501>;
-				mode-recovery = <0x77665501>;
+				mode-recovery = <0x77665502>;
 				mode-bootloader = <0x77665500>;
 			};
 		};
